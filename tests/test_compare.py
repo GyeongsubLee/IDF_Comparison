@@ -72,11 +72,18 @@ def test_pdf_and_excel(tmp_path):
     write_xlsx(results, xl, out)
     write_html(results, tmp_path / "IDF_Summary.html", "A", "B", out)
     wb = openpyxl.load_workbook(xl)
-    rows = list(wb["Summary"].iter_rows(min_row=4))
-    pa = next(r for r in rows if r[1].value.endswith("PA-0002-SPC1A00XX09"))
-    head = [c.value for c in next(wb["Summary"].iter_rows(min_row=3, max_row=3))]
-    val = dict(zip(head, pa))
-    assert val["ISO"].value == "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00016-02"
-    assert val["Condition"].value == "●" and val["Routing"].value is None
-    assert val["Markedup"].hyperlink.target.endswith("_Markedup.pdf")
-    assert val["Data"].hyperlink.location.startswith("'Data'!A")
+    ws = wb["Summary"]
+    head = [c.value for c in ws[1]]
+    assert head == ["ISO", "Line", "비교결과", "Markedup", "Comparison", "Data"]
+    rows = {r[1].value: dict(zip(head, r)) for r in ws.iter_rows(min_row=2)}
+    pa = rows["19900-07-1000/101-PA-0002-SPC1A00XX09"]
+    assert pa["ISO"].value == "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00016-02"
+    assert pa["비교결과"].value == "Condition, Support, Tag 불일치"
+    assert rows["19900-07-1000/101-IA-0001-SPC1A00XX06"]["비교결과"].value == "Routing, BM, Symbol 불일치"
+    assert rows["19900-07-1000/102-FC-0003-SPC1A00XX06"]["비교결과"].value == "신규 (B에만 있음)"
+    assert pa["Markedup"].hyperlink.target.endswith("_Markedup.pdf")
+    assert pa["Data"].hyperlink.location.startswith("'Data'!A")
+    # Data: ISO never blank, no Sheet column
+    wd = wb["Data"]
+    assert "Sheet" not in [c.value for c in wd[1]]
+    assert all(r[0].value for r in wd.iter_rows(min_row=2))

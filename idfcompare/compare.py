@@ -28,6 +28,7 @@ class Change:
     anchors: list = field(default_factory=list)   # texts to find in the issued PDF
     number_anchor: bool = False                   # anchors are numbers (match ±1)
     no: int = 0                                   # running number per pipeline (#n)
+    sheets: list = field(default_factory=list)    # sheets concerned (A or B numbering)
 
 
 @dataclass
@@ -202,10 +203,6 @@ def compare_pipeline(old: Pipeline, new: Pipeline):
             if o != n:
                 ch.append(Change("속성", "변경", ATTR_LABELS.get(code, f"속성 {code}"), o, n,
                                  f"Sheet {s}", sheet=s, anchors=[o] if len(o) >= 3 else []))
-    for s in sorted(set(old.sheets) - set(new.sheets)):
-        ch.append(Change("속성", "삭제", "Sheet", f"Sheet {s}", "", sheet=s))
-    for s in sorted(set(new.sheets) - set(old.sheets)):
-        ch.append(Change("속성", "추가", "Sheet", "", f"Sheet {s}"))
 
     # 2. BM
     obm, oinfo = build_bm(old)
@@ -223,9 +220,11 @@ def compare_pipeline(old: Pipeline, new: Pipeline):
             fo, fn = f"{o:g}", f"{n:g}"
         kind = "추가" if not o else "삭제" if not n else "수량변경"
         osheets = oinfo[key][2] if key in oinfo else set()
+        nsheets = ninfo[key][2] if key in ninfo else set()
         ch.append(Change("BM", kind, f"{key[0]} (size {key[1]}) {d}", fo, fn,
                          sheet=min(osheets) if len(osheets) == 1 else "",
-                         anchors=[code20] if o and code20 else []))
+                         anchors=[code20] if o and code20 else [],
+                         sheets=sorted(osheets | nsheets)))
 
     # 3. pipe runs -> routing (anchor = cut length of the old run)
     oruns, nruns = merged_pipe_runs(old), merged_pipe_runs(new)
@@ -238,22 +237,24 @@ def compare_pipeline(old: Pipeline, new: Pipeline):
     for t in nruns:
         if not any(_same_seg(t, s) for s in oruns):
             ch.append(Change("Routing", "추가/변경", f"배관 Run DN{t[0]}", "",
-                             f"{fmt_pt(t[1])} → {fmt_pt(t[2])} ({dist(t[1], t[2]):.0f} mm)"))
+                             f"{fmt_pt(t[1])} → {fmt_pt(t[2])} ({dist(t[1], t[2]):.0f} mm)",
+                             sheets=[t[3]]))
 
     # 4. point components (fittings, valves, instruments, supports ...)
     ch += _compare_points(old, new)
 
     # 5. notes / connections
-    onotes = {t for _s, c in old.comps if c.code == 149 for t in c.t(-37)}
-    nnotes = {t for _s, c in new.comps if c.code == 149 for t in c.t(-37)}
-    for t in sorted(onotes - nnotes):
-        ch.append(Change("Note", "삭제", "도면 Note/메시지", t, "", anchors=[t[:20]]))
-    for t in sorted(nnotes - onotes):
-        ch.append(Change("Note", "추가", "도면 Note/메시지", "", t))
+    onotes = {t: s.sheet for s, c in old.comps if c.code == 149 for t in c.t(-37)}
+    nnotes = {t: s.sheet for s, c in new.comps if c.code == 149 for t in c.t(-37)}
+    for t in sorted(set(onotes) - set(nnotes)):
+        ch.append(Change("Note", "삭제", "도면 Note/메시지", t, "", sheet=onotes[t], anchors=[t[:20]]))
+    for t in sorted(set(nnotes) - set(onotes)):
+        ch.append(Change("Note", "추가", "도면 Note/메시지", "", t, sheets=[nnotes[t]]))
 
     own = {old.name, new.name}
     oc = {(x, s.sheet) for s in old.sheets.values() for x in s.connections if not _is_own(x[1], own)}
-    nc = {x for s in new.sheets.values() for x in s.connections if not _is_own(x[1], own)}
+    ncs = {x: s.sheet for s in new.sheets.values() for x in s.connections if not _is_own(x[1], own)}
+    nc = set(ncs)
     for (k, t), sheet in sorted(oc):
         if (k, t) not in nc:
             m = LINE_RE.search(t)
@@ -261,7 +262,7 @@ def compare_pipeline(old: Pipeline, new: Pipeline):
                              anchors=[m.group(0)] if m else [t]))
     ocs = {x for x, _s in oc}
     for k, t in sorted(nc - ocs):
-        ch.append(Change("연결", "추가/변경", "CONT/CONN 대상", "", t))
+        ch.append(Change("연결", "추가/변경", "CONT/CONN 대상", "", t, sheets=[ncs[(k, t)]]))
     orev = max((s.latest_rev_text for s in old.sheets.values()), default="")
     nrev = max((s.latest_rev_text for s in new.sheets.values()), default="")
     return ch, orev, nrev
@@ -342,7 +343,7 @@ def _compare_points(old: Pipeline, new: Pipeline):
     for ni, (nsh, nc) in enumerate(n_list):
         if ni not in used_n:
             ch.append(Change(_cat_of(nc), "추가", desc_comp(nsh, nc), "", fmt_pt(nc.location),
-                             f"Sheet {nsh.sheet} (B)"))
+                             f"Sheet {nsh.sheet} (B)", sheets=[nsh.sheet]))
     return ch
 
 

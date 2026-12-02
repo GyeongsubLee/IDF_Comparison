@@ -13,9 +13,12 @@ python -m idfcompare  <A_이슈본_폴더>  <B_현재_폴더>  -o <리포트_폴
   좌표가 글로벌 좌표라서 Pipeline 전체로 합쳐서 비교합니다.
 * 출력 (리포트 폴더)
   * `IDF_Report.xlsx`
-    * **Summary** 시트: ISO(Sheet)당 1줄. Routing / Condition / BM / Support / Tag·Symbol / 연결·Note / Rev·ISO
-      중 어떤 변경인지 ● 표시 + 링크 (`Markedup`, `Comparison` PDF 열기, `Data` 시트의 해당 행으로 이동)
-    * **Data** 시트: 변경 1건당 1줄 (`#No` = Markedup PDF에 찍힌 번호), 필터/틀고정 설정
+    * **Summary** 시트: ISO당 1줄 — `ISO | Line | 비교결과 | Markedup | Comparison | Data`
+      * 비교결과: 이상 없으면 `-`, 다르면 `Routing, Condition, BM 불일치` 처럼 한 칸에
+        (순서: Routing, Condition, BM, Support, Symbol, Tag, 연결/Note). B에만/A에만 있는 ISO는 그렇게 표기
+      * Markedup / Comparison 클릭 → PDF 열림, Data 클릭 → Data 시트의 그 ISO 첫 행
+    * **Data** 시트: 변경 1건당 1줄 (`No` = Markedup PDF에 찍힌 `#번호`), 필터/틀고정 설정
+    * REV/ISO 번호는 비교하지 않음 (최신 이슈본 vs 3D 비교 목적)
   * `IDF_Summary.html` : 같은 Summary + Data를 브라우저로 (링크 클릭)
   * `pdf/<원본PDF명>_Markedup.pdf` : 이슈 ISO에 변경 위치를 `#번호`로 표시
   * `pdf/<원본PDF명>_Comparison.pdf` : BEFORE(빨강) / AFTER(파랑) 겹쳐보기 — B 폴더에 같은 Sheet의 ISO PDF가 있을 때만

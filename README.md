@@ -28,6 +28,14 @@ A 폴더 구조는 `A\<ISO No>\IDF_....IDF` + `<ISO No>-<Sheet>.pdf` (Title bloc
 * 표시는 색 사각형 + `#번호` (HTML/CSV의 번호와 동일). 사각형에 마우스를 올리면 A→B 내용이 팝업.
 * 신규 부품처럼 이슈 도면에 없는 항목은 위치를 잡을 수 없으므로, PDF 마지막에 붙는
   **변경 목록 페이지**에 전부 나옵니다 (도면표시 O/- 로 구분).
+* **B(AFTER) 폴더에도 같은 Sheet의 ISO PDF가 있으면** 페이지 구성:
+  1. BEFORE(이슈본) + 변경 표시 (#번호)
+  2. AFTER(현재 3D ISO) 그대로
+  3. 겹쳐보기 — BEFORE만 있는 선/글자 = **빨강**, AFTER만 = **파랑**, 동일 = 회색 (반투명)
+  4. ~ 변경 목록
+  AFTER PDF가 없으면 1페이지 + 변경 목록만 만듭니다.
+  겹쳐보기는 두 PDF를 같은 용지 크기로 맞춰 겹치므로, Title block·BOM·같은 위치의 도면은 잘 비교되지만
+  Isodraft가 배치를 새로 잡은 부분(배관이 바뀌어 도면 전체가 이동)은 전부 빨강/파랑으로 보일 수 있습니다.
 * 원본 PDF는 수정하지 않고 리포트 폴더에 사본을 만듭니다.
 * 전제: PDF의 글자가 **검색 가능한 텍스트**여야 합니다. (AutoCAD에서 SHX 글꼴을 선으로 출력한
   PDF면 표시가 안 되고 목록 페이지만 붙습니다.)
@@ -85,6 +93,6 @@ Rev 이력, 생성 날짜(-14), 출력 경로(-102/-108)처럼 매번 바뀌는 
 
 ```
 python tests/make_b_samples.py      # A 샘플에 의도적인 변경을 넣어 B 생성
-python tests/make_sample_pdfs.py    # A 폴더에 모의 이슈 PDF 생성 (pymupdf)
+python tests/make_sample_pdfs.py    # A/B 폴더에 모의 ISO PDF 생성 (pymupdf)
 python -m pytest tests
 ```

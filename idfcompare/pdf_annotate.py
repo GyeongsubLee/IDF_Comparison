@@ -74,7 +74,7 @@ def available():
 def find_issued_pdf(sheet):
     """PDF is next to the IDF and named '<ISO No>-<sheet>.pdf' (title block -600)."""
     folder = sheet.path.parent
-    pdfs = [p for p in folder.iterdir() if p.suffix.lower() == ".pdf"]
+    pdfs = [p for p in folder.iterdir() if p.suffix.lower() == ".pdf" and not p.stem.endswith("_IDF비교")]
     iso = sheet.attrs.get(-600, "").strip()
     for p in pdfs:
         if iso and p.stem.upper() == iso.upper():
@@ -115,7 +115,43 @@ def _find(page, words, change):
     return hits
 
 
-def annotate_sheet(pdf_in: Path, pdf_out: Path, result, sheet_id, changes, header):
+OVERLAY_DPI = 150
+OVERLAY_ALPHA = 0.75     # 1.0 = full ink, lower = lighter ("약간 불투명")
+
+
+def _gray(page, size):
+    """Render page to an 8-bit gray pixmap of exactly size=(w, h) pixels."""
+    r = page.rect
+    m = pymupdf.Matrix(size[0] / r.width, size[1] / r.height)
+    pm = page.get_pixmap(matrix=m, colorspace=pymupdf.csGRAY, alpha=False)
+    if (pm.width, pm.height) != size:           # rounding guard
+        pm = pymupdf.Pixmap(pm, size[0], size[1], None)
+    return pm.samples
+
+
+def overlay_page(doc, before_page, after_page, label):
+    """New page: BEFORE ink red, AFTER ink blue, identical ink dark gray.
+    R = after, B = before, G = min(both)  (white paper stays white)."""
+    pr = before_page.rect
+    size = (int(pr.width * OVERLAY_DPI / 72), int(pr.height * OVERLAY_DPI / 72))
+    lighten = bytes(255 - int((255 - v) * OVERLAY_ALPHA) for v in range(256))
+    b = _gray(before_page, size).translate(lighten)
+    a = _gray(after_page, size).translate(lighten)
+    n = len(b)
+    g = (int.from_bytes(a, "big") & int.from_bytes(b, "big")).to_bytes(n, "big")  # ~min for line art
+    rgb = bytearray(n * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = a, g, b
+    pm = pymupdf.Pixmap(pymupdf.csRGB, size[0], size[1], bytes(rgb), False)
+    pg = doc.new_page(width=pr.width, height=pr.height)
+    pg.insert_image(pg.rect, pixmap=pm)
+    _put(pg, (pr.x0 + 40, pr.y0 + 12), label, 9, (0, 0, 0))
+    _put(pg, (pr.x0 + 40, pr.y0 + 24), "■ 빨강 = BEFORE(이슈본)에만 있음", 9, (0.9, 0, 0))
+    _put(pg, (pr.x0 + 240, pr.y0 + 24), "■ 파랑 = AFTER(현재 3D)에만 있음", 9, (0, 0, 0.9))
+    _put(pg, (pr.x0 + 440, pr.y0 + 24), "■ 회색 = 동일", 9, (0.35, 0.35, 0.35))
+    return pg
+
+
+def annotate_sheet(pdf_in: Path, pdf_out: Path, result, sheet_id, changes, header, after_pdf=None):
     doc = pymupdf.open(pdf_in)
     page = doc[0]
     if page.rotation:
@@ -143,7 +179,23 @@ def annotate_sheet(pdf_in: Path, pdf_out: Path, result, sheet_id, changes, heade
     pr = page.rect
     _put(page, (pr.x0 + 40, pr.y0 + 12),
          f"[IDF 비교] {result.name} Sheet {sheet_id} : 변경 {len(changes)}건, "
-         f"도면 표시 {n_mark}건 (#번호) - 전체 목록은 마지막 페이지", 9, (0.85, 0, 0))
+         f"도면 표시 {n_mark}건 (#번호)" +
+         (" | 2p AFTER ISO, 3p 겹쳐보기, 4p~ 변경 목록" if after_pdf else " | 2p~ 변경 목록"),
+         9, (0.85, 0, 0))
+    if after_pdf:
+        adoc = pymupdf.open(after_pdf)
+        if adoc[0].rotation:
+            adoc[0].remove_rotation()
+        doc.insert_pdf(adoc, from_page=0, to_page=0)
+        _put(doc[-1], (pr.x0 + 40, pr.y0 + 12),
+             f"[AFTER - 현재 3D ISO] {Path(after_pdf).name}", 9, (0, 0, 0.85))
+        clean = pymupdf.open(pdf_in)               # without the #n marks
+        if clean[0].rotation:
+            clean[0].remove_rotation()
+        overlay_page(doc, clean[0], adoc[0],
+                     f"[겹쳐보기] BEFORE {Path(pdf_in).name}  vs  AFTER {Path(after_pdf).name}")
+        clean.close()
+        adoc.close()
     _summary_pages(doc, pr, result, sheet_id, changes, marked, header)
     pdf_out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(pdf_out, garbage=3, deflate=True)
@@ -202,14 +254,18 @@ def annotate_results(results, out_dir, log=print):
             rel = [c for c in r.changes if c.sheet in (sid, "")]
             if not rel:
                 continue
+            bsh = r.new.sheets.get(sid) if r.new else None
+            apdf = find_issued_pdf(bsh) if bsh else None
             header = [f"A IDF : {sh.path}", f"A PDF : {pdf}",
-                      f"B 폴더: {r.b_folder()}", f"Rev  : {r.orev}  ->  {r.nrev}"]
+                      f"B IDF : {bsh.path if bsh else '-'}", f"B PDF : {apdf or '(없음)'}",
+                      f"Rev  : {r.orev}  ->  {r.nrev}"]
             dst = Path(out_dir) / "pdf" / f"{pdf.stem}_IDF비교.pdf"
             try:
-                n = annotate_sheet(pdf, dst, r, sid, rel, header)
+                n = annotate_sheet(pdf, dst, r, sid, rel, header, apdf)
             except Exception as e:  # damaged / protected PDF
                 log(f"[WARN] {pdf}: {e}")
                 continue
             out[(r.name, sid)] = dst
-            log(f"  PDF {dst.name}: 변경 {len(rel)}건 중 {n}건 도면 표시")
+            log(f"  PDF {dst.name}: 변경 {len(rel)}건 중 {n}건 도면 표시"
+                + (" + AFTER/겹쳐보기" if apdf else ""))
     return out

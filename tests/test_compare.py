@@ -51,6 +51,7 @@ def test_pdf_annotation(tmp_path):
     if not pdf_annotate.available():
         pytest.skip("pymupdf not installed")
     subprocess.run([sys.executable, str(ROOT / "tests" / "make_sample_pdfs.py")], check=True)
+    # B has AFTER ISO PDFs -> page 1 marked BEFORE, 2 AFTER, 3 overlay, 4 change list
     results = compare_sets(S / "A", S / "B", log=lambda *_: None)
     out = pdf_annotate.annotate_results(results, tmp_path, log=lambda *_: None)
     assert len(out) == 2
@@ -59,4 +60,7 @@ def test_pdf_annotation(tmp_path):
     titles = {a.info["title"] for a in doc[0].annots() if a.info.get("title")}
     assert any(t.startswith("#2 Tag") for t in titles)          # valve tag marked
     assert any("Support" in t for t in titles)                    # support marked
-    assert doc.page_count == 2                                    # + change list page
+    assert doc.page_count == 4
+    assert "AFTER" in doc[1].get_text() and "겹쳐보기" in doc[2].get_text()
+    assert doc[2].get_images()                                    # overlay raster
+    assert "IDF 변경 목록" in doc[3].get_text()

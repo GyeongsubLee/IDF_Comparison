@@ -74,7 +74,7 @@ def available():
 def find_issued_pdf(sheet):
     """PDF is next to the IDF and named '<ISO No>-<sheet>.pdf' (title block -600)."""
     folder = sheet.path.parent
-    pdfs = [p for p in folder.iterdir() if p.suffix.lower() == ".pdf" and not p.stem.endswith("_IDF비교")]
+    pdfs = [p for p in folder.iterdir() if p.suffix.lower() == ".pdf" and not p.stem.endswith(("_Markedup", "_Comparison", "_IDF비교"))]
     iso = sheet.attrs.get(-600, "").strip()
     for p in pdfs:
         if iso and p.stem.upper() == iso.upper():

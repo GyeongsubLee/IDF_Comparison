@@ -13,17 +13,19 @@ Edits, so the report can be checked against them:
 from pathlib import Path
 
 HERE = Path(__file__).parent / "samples"
-A = HERE / "A" / "2025-10_IFC"
+A = HERE / "A"
+IA = "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00014"
+PA = "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00016"
 B = HERE / "B"
 B.mkdir(exist_ok=True)
 
-ia = (A / "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF").read_text(encoding="utf-8")
+ia = (A / IA / "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF").read_text(encoding="utf-8")
 ia = ia.replace("-1005 GSY003Y44J00", "-1005 GSY003UG4J00")
 ia = ia.replace("1056669      25         2,      ,       0 ,ELSW", "1056669      25         2,      ,       0 ,ELBW", 1)
 ia = ia.replace("788910", "798910").replace("786670", "796670")   # bottom run raised 100 mm
 (B / "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF").write_text(ia, encoding="utf-8")
 
-pa = (A / "IDF_19900-07-1000-101-PA-0002-SPC1A00XX09-02.IDF").read_text(encoding="utf-8")
+pa = (A / PA / "IDF_19900-07-1000-101-PA-0002-SPC1A00XX09-02.IDF").read_text(encoding="utf-8")
 pa = pa.replace("-22 101-GV-0091", "-22 101-GV-0095").replace("-37 101-GV-0091", "-37 101-GV-0095")
 pa = pa.replace("-134065000  90830000    988015           0", "-134065000  90880000    988015           0")
 pa = pa.replace("90530000    988015  -134065000  90830000", "90530000    988015  -134065000  90880000")

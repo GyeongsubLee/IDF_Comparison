@@ -11,8 +11,26 @@ python -m idfcompare  <A_이슈본_폴더>  <B_현재_폴더>  -o <리포트_폴
   Title block의 최신 Rev(-628/-634/-640) → 파일 수정시각 순으로 가장 최신 것을 사용합니다.
 * 비교 단위는 **Pipeline**(‑6 레코드에서 Sheet 번호를 뗀 이름)입니다. Sheet 분할이 바뀌어도
   좌표가 글로벌 좌표라서 Pipeline 전체로 합쳐서 비교합니다.
-* 출력: `IDF_compare.html` (요약표 + Pipeline별 상세), `IDF_compare.csv` (엑셀용, UTF-8 BOM)
-* Python 3.8+ 표준 라이브러리만 사용 (설치 불필요). 필요하면 PyInstaller로 exe 배포 가능.
+* 출력
+  * `IDF_compare.html` : 요약표(Pipeline, A 폴더=ISO No, 변경 건수) + Pipeline별 상세(A/B 경로 포함)
+  * `IDF_compare.csv` : 엑셀용 (UTF-8 BOM), 변경마다 `#번호`와 A 폴더 경로
+  * `pdf/<ISO No-Sheet>_IDF비교.pdf` : **이슈 PDF에 변경 위치를 주석으로 표시한 사본** (아래 참고)
+* Python 3.9+. PDF 주석에는 PyMuPDF 필요: `pip install pymupdf` (없으면 PDF만 생략, `--no-pdf`로 끌 수 있음)
+
+## 이슈 PDF 주석
+
+A 폴더 구조는 `A\<ISO No>\IDF_....IDF` + `<ISO No>-<Sheet>.pdf` (Title block -600 값) 를 가정합니다.
+
+* 이슈 ISO는 축척이 없는(Isodraft) 도면이라 3D 좌표를 도면 위치로 직접 바꿀 수 없습니다.
+  그래서 **이슈 도면에 인쇄된 글자**를 기준으로 표시합니다.
+  * BM 변경 → BOM 표의 Item code / Support·Tag 변경 → 도면의 Support 번호·Tag
+  * Routing(배관 Run) → CUT PIPE LENGTH 표의 이전 길이 / 연결 → CONT. ON 의 라인번호 / 속성 → Title block 값
+* 표시는 색 사각형 + `#번호` (HTML/CSV의 번호와 동일). 사각형에 마우스를 올리면 A→B 내용이 팝업.
+* 신규 부품처럼 이슈 도면에 없는 항목은 위치를 잡을 수 없으므로, PDF 마지막에 붙는
+  **변경 목록 페이지**에 전부 나옵니다 (도면표시 O/- 로 구분).
+* 원본 PDF는 수정하지 않고 리포트 폴더에 사본을 만듭니다.
+* 전제: PDF의 글자가 **검색 가능한 텍스트**여야 합니다. (AutoCAD에서 SHX 글꼴을 선으로 출력한
+  PDF면 표시가 안 되고 목록 페이지만 붙습니다.)
 
 ## 검출 항목
 
@@ -52,18 +70,21 @@ Rev 이력, 생성 날짜(-14), 출력 경로(-102/-108)처럼 매번 바뀌는 
   105 Flange, 107 Blind, 110 Gasket, 115 Bolt(qty, 길이), 120 End/연결부, 126 Coupling,
   130 Valve, 90/93 Instrument, 95/96 Spectacle·Spacer, 102 Plug, 150 Support,
   149 Flow arrow / Note, -30 CONT. ON/FROM, -31 Nozzle 연결, -33 분기 끝
-* -6xx = Title block. -628~-645 은 Rev 이력 3칸(번호·날짜·내용·작성·검토·승인).
-  -610~-627 의 의미는 샘플에서 추정한 것이라 리포트에 "(추정)"으로 표시합니다.
+* -6xx = Title block (프로젝트 설정 기준)
+  600 ISO, 605 LINE NO, 607 PID, 610 DP, 611 DT, 612 OP, 613 OT, 614 TEST PRESSURE,
+  615 TEST MEDIUM, 616 WELD, 617 PWHT, 618 CRITICAL, 619 PAINT, 620 TRACING, 621 INSUL,
+  622 TRCU, 623 GOST, 624 DN, 626 STRESS, 627 DIA, 628/629 REV1·date, 634/635 REV2·date, 640/641 REV3·date
+  (600, 627, REV 는 Sheet별로, 나머지는 라인 단위로 비교)
 
 ## 알려진 한계 / 확인 필요
 
 * 좌표 허용오차 2 mm. 그 이하의 미세 이동은 무시합니다.
-* -610~-627 필드의 정확한 의미는 프로젝트 Isodraft 설정(ISOTEXT, 옵션 파일)을 보고 확정 필요.
 * 실제 A/B 폴더로 돌려보며 노이즈(불필요한 변경 표시)를 조정해야 합니다.
 
 ## 테스트
 
 ```
 python tests/make_b_samples.py      # A 샘플에 의도적인 변경을 넣어 B 생성
+python tests/make_sample_pdfs.py    # A 폴더에 모의 이슈 PDF 생성 (pymupdf)
 python -m pytest tests
 ```

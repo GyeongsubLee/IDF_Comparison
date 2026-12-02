@@ -14,15 +14,19 @@ STATUS_CLASS = {"변경없음": "ok", "변경": "chg", "신규(B만)": "new", "�
 def write_csv(results, path):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["Pipeline", "상태", "구분", "변경유형", "항목", "이전(A)", "현재(B)", "위치"])
+        w.writerow(["Pipeline", "상태", "No", "구분", "변경유형", "항목", "이전(A)", "현재(B)", "위치",
+                    "A 폴더(ISO)", "B 폴더"])
         for r in results:
             if not r.changes:
-                w.writerow([r.name, r.status, "", "", "", "", "", ""])
+                w.writerow([r.name, r.status, "", "", "", "", "", "", "", r.a_folder(), r.b_folder()])
             for c in r.changes:
-                w.writerow([r.name, r.status, c.cat, c.kind, c.what, c.old, c.new, c.where])
+                w.writerow([r.name, r.status, f"#{c.no}", c.cat, c.kind, c.what, c.old, c.new, c.where,
+                            r.a_folder(c.sheet), r.b_folder()])
 
 
-def write_html(results, path, old_dir, new_dir):
+def write_html(results, path, old_dir, new_dir, pdfs=None):
+    pdfs = pdfs or {}
+    base = Path(path).parent
     e = html.escape
     rows, details = [], []
     totals = {s: 0 for s in STATUS_CLASS}
@@ -33,18 +37,24 @@ def write_html(results, path, old_dir, new_dir):
         cells = "".join(
             f'<td class="num{" hot" if r.count(c) else ""}">{r.count(c) or ""}</td>' for c in CATS)
         link = f'<a href="#p{i}">{e(r.name)}</a>' if r.changes else e(r.name)
+        afold = "<br>".join(e(Path(f).name) for f in (r.old.folders() if r.old else []))
         rows.append(
             f'<tr data-status="{e(r.status)}"><td>{link}</td>'
             f'<td><span class="badge {STATUS_CLASS.get(r.status, "")}">{e(r.status)}</span></td>'
-            f'<td>{so} → {sn}</td><td class="rev">{e(r.orev)}<br>→ {e(r.nrev)}</td>{cells}</tr>')
+            f'<td class="where" title="{e(r.a_folder())}">{afold}</td><td>{so} → {sn}</td><td class="rev">{e(r.orev)}<br>→ {e(r.nrev)}</td>{cells}</tr>')
         if r.changes:
             trs = "".join(
-                f'<tr><td><span class="cat">{e(c.cat)}</span></td><td>{e(c.kind)}</td><td>{e(c.what)}</td>'
+                f'<tr><td>#{c.no}</td><td><span class="cat">{e(c.cat)}</span></td><td>{e(c.kind)}</td><td>{e(c.what)}</td>'
                 f'<td class="old">{e(c.old)}</td><td class="new">{e(c.new)}</td><td class="where">{e(c.where)}</td></tr>'
-                for c in sorted(r.changes, key=lambda c: CATS.index(c.cat)))
+                for c in r.changes)
+            plinks = " ".join(
+                f'<a href="{e(str(p.relative_to(base)) if p.is_relative_to(base) else str(p))}">PDF Sheet {s}</a>'
+                for (nm, s), p in sorted(pdfs.items()) if nm == r.name)
+            paths = "<br>".join(f"A: {e(f)}" for f in r.old.folders()) + "<br>" + \
+                "<br>".join(f"B: {e(f)}" for f in r.new.folders())
             details.append(
-                f'<section id="p{i}"><h3>{e(r.name)}</h3>'
-                f'<table class="det"><thead><tr><th>구분</th><th>유형</th><th>항목</th>'
+                f'<section id="p{i}"><h3>{e(r.name)}</h3><div class="where">{paths}<br>주석 PDF: {plinks or "-"}</div>'
+                f'<table class="det"><thead><tr><th>No</th><th>구분</th><th>유형</th><th>항목</th>'
                 f'<th>이전 (A, 이슈본)</th><th>현재 (B, 3D)</th><th>위치</th></tr></thead>'
                 f'<tbody>{trs}</tbody></table></section>')
 
@@ -75,7 +85,7 @@ td.old{{color:var(--gone)}} td.new{{color:var(--ok)}} .rev,.where{{color:var(--m
 <div class="meta">A(이슈본): {e(str(old_dir))}<br>B(현재 3D): {e(str(new_dir))}<br>
 생성: {dt.datetime.now():%Y-%m-%d %H:%M} · {summary}</div>
 <div class="filters"><label><input type="checkbox" id="hideok" checked> 변경없음 숨기기</label></div>
-<table id="sum"><thead><tr><th>Pipeline</th><th>상태</th><th>Sheet</th><th>Rev (A → B)</th>{head}</tr></thead>
+<table id="sum"><thead><tr><th>Pipeline</th><th>상태</th><th>A 폴더 (ISO)</th><th>Sheet</th><th>Rev (A → B)</th>{head}</tr></thead>
 <tbody>{''.join(rows)}</tbody></table>
 {''.join(details)}
 <script>

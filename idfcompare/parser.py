@@ -37,19 +37,24 @@ CATEGORY = {
 # second/third leg of a fitting or pure markers -> merged into previous primary
 SECONDARY = {0, 36, 46, 47, 31, 93, 96, 250, 40, 42}
 
-# title block field labels (meaning inferred from project data -> "추정")
+# title block field labels (project Isodraft setting)
 ATTR_LABELS = {
-    -10: "Zone/Pipe", -11: "Spec", -12: "Rating", -15: "Insulation/Tracing",
-    -16: "Paint/기타", -601: "도면번호", -603: "총 Sheet수", -604: "Unit",
-    -605: "Line No", -606: "Line Seq", -607: "P&ID", -608: "Line List",
-    -609: "Fluid code", -610: "설계압력(추정)", -611: "설계온도(추정)",
-    -612: "운전압력(추정)", -613: "운전온도(추정)", -614: "시험압력(추정)",
-    -615: "유체", -616: "속성 -616", -617: "속성 -617", -618: "속성 -618",
-    -619: "속성 -619", -620: "속성 -620", -621: "속성 -621", -622: "속성 -622",
-    -623: "Category(GOST)", -624: "대표 DN", -626: "Stress calc No",
+    -10: "Zone/Pipe", -11: "Spec(Pipe class)", -12: "Rating", -15: "Insulation/Tracing",
+    -16: "기타(-16)", -601: "도면번호", -603: "총 Sheet수", -604: "Construction zone",
+    -605: "LINE NO", -606: "Line Seq", -607: "PID", -608: "Line List",
+    -609: "Fluid service", -610: "DP (설계압력)", -611: "DT (설계온도)",
+    -612: "OP (운전압력)", -613: "OT (운전온도)", -614: "TEST PRESSURE",
+    -615: "TEST MEDIUM", -616: "WELD (용접검사)", -617: "PWHT", -618: "CRITICAL",
+    -619: "PAINT", -620: "TRACING", -621: "INSUL", -622: "TRCU", -623: "GOST",
+    -624: "DN", -626: "STRESS", -627: "DIA (Weld inch)", -600: "ISO",
+    -628: "REV1", -629: "REV1 date", -634: "REV2", -635: "REV2 date",
+    -640: "REV3", -641: "REV3 date",
 }
-# per-sheet / volatile fields that are not compared as line attributes
-VOLATILE = {-5, -101, -102, -103, -105, -108, -119, -14, -600, -602, -625, -627, -8, -13}
+LINE_ATTRS = [-10, -11, -12, -15, -16, -605, -607, -609, -610, -611, -612, -613, -614,
+              -615, -616, -617, -618, -619, -620, -621, -622, -623, -624, -626]
+SHEET_ATTRS = [-600, -627, -628, -629, -634, -635, -640, -641]
+# per-sheet / volatile fields that are not compared
+VOLATILE = {-5, -101, -102, -103, -105, -108, -119, -14, -602, -625, -8, -13}
 REV_BLOCKS = [(-628, -629, -630), (-634, -635, -636), (-640, -641, -642)]
 
 

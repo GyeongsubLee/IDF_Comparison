@@ -16,7 +16,7 @@ def setup_module(_m):
 
 
 def test_parser_reads_components_and_bm():
-    sh = parse_idf(S / "A" / "2025-10_IFC" / "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF")
+    sh = parse_idf(S / "A" / "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00014" / "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF")
     assert sh.pipeline == "19900-07-1000/101-IA-0001-SPC1A00XX06"
     assert sh.sheet == "01"
     assert sh.attrs[-11] == "SPC1A00XX06"
@@ -43,3 +43,20 @@ def test_compare_finds_expected_changes():
     assert any(c.cat == "속성" and c.old == "70" and c.new == "80" for c in pa.changes)
     # unchanged support must not be reported
     assert not any("00087" in (c.what + c.where) for c in pa.changes)
+
+
+def test_pdf_annotation(tmp_path):
+    import pytest
+    from idfcompare import pdf_annotate
+    if not pdf_annotate.available():
+        pytest.skip("pymupdf not installed")
+    subprocess.run([sys.executable, str(ROOT / "tests" / "make_sample_pdfs.py")], check=True)
+    results = compare_sets(S / "A", S / "B", log=lambda *_: None)
+    out = pdf_annotate.annotate_results(results, tmp_path, log=lambda *_: None)
+    assert len(out) == 2
+    import pymupdf
+    doc = pymupdf.open(out[("19900-07-1000/101-PA-0002-SPC1A00XX09", "02")])
+    titles = {a.info["title"] for a in doc[0].annots() if a.info.get("title")}
+    assert any(t.startswith("#2 Tag") for t in titles)          # valve tag marked
+    assert any("Support" in t for t in titles)                    # support marked
+    assert doc.page_count == 2                                    # + change list page

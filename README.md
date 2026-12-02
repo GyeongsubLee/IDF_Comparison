@@ -1,0 +1,69 @@
+# IDF Comparison — 이슈 ISO vs 현재 3D 변경 검출
+
+AVEVA E3D Isodraft가 ISO 생성 시 함께 만드는 **IDF 파일**을 비교해서,
+이슈된 ISO(A)와 현재 3D에서 다시 뽑은 ISO(B) 사이의 변경사항을 리포트합니다.
+
+```
+python -m idfcompare  <A_이슈본_폴더>  <B_현재_폴더>  -o <리포트_폴더>
+```
+
+* A 폴더는 **하위폴더까지 전부 검색**합니다. 같은 Sheet가 여러 이슈 폴더에 있으면
+  Title block의 최신 Rev(-628/-634/-640) → 파일 수정시각 순으로 가장 최신 것을 사용합니다.
+* 비교 단위는 **Pipeline**(‑6 레코드에서 Sheet 번호를 뗀 이름)입니다. Sheet 분할이 바뀌어도
+  좌표가 글로벌 좌표라서 Pipeline 전체로 합쳐서 비교합니다.
+* 출력: `IDF_compare.html` (요약표 + Pipeline별 상세), `IDF_compare.csv` (엑셀용, UTF-8 BOM)
+* Python 3.8+ 표준 라이브러리만 사용 (설치 불필요). 필요하면 PyInstaller로 exe 배포 가능.
+
+## 검출 항목
+
+| 구분 | 내용 |
+|---|---|
+| 속성 | Spec, Rating, P&ID, 유체, 설계/운전 조건, 보온 등 Title block 값, Sheet 수 |
+| BM | Item code(-1005 전체코드) + Size 별 수량 비교. 배관은 길이(m), 볼트는 set 수 |
+| Routing | 배관 직관 Run(서포트·Flow arrow·Sheet 경계로 끊긴 파이프는 합쳐서 비교), Elbow/Tee/Olet/Reducer/End 위치 이동(Δmm) |
+| Symbol | 같은 위치 부품의 SKEY 변경 (예: ELSW→ELBW, 밸브 타입), Orientation |
+| Tag | 밸브·계기 Tag(-22) 변경 |
+| Support | 서포트 추가/삭제/이동, 번호·Type(Z-GS1→Z-S1)·SKEY 변경 |
+| 연결 | CONT. ON / CONN. TO 대상 라인/노즐 변경 |
+| Note | 도면 메시지(-37 on 149) 추가/삭제 |
+
+Rev 이력, 생성 날짜(-14), 출력 경로(-102/-108)처럼 매번 바뀌는 값은 비교에서 제외합니다.
+
+## IDF 형식 분석 (샘플 기준)
+
+```
+       0       1       0     280 ...      <- 1~10행: 14개 정수, 플로팅 설정 (무시)
+   -6 19900-07-1000                       <- 텍스트 레코드: "%5d %s", 텍스트 최대 13자
+   -1 /101-IA-0001-                       <- -1 = 앞 텍스트의 연속
+    3     -600   10000     350 ...        <- 3 : 텍스트 배치 위치 (무시)
+  501 / 502                               <- 사용자 심볼 정의 (무시)
+  300 ...                                 <- 부품 섹션 시작
+  100 x1 y1 z1 x2 y2 z2 bore pos, ,qty ,SKEY, angle flag   <- 부품 레코드
+-1004 P            <- 심볼 키            -1005 PPSL00401S00 <- 자재 전체코드(사이즈 포함)
+  -39 123459306/.. <- DB 참조            -22 101-GV-0091    <- 밸브/계기 Tag
+  -37 19900-07-SUP-00146 / Z-RS1C       <- 서포트 번호 / 타입 (또는 Note 문구)
+  999                                     <- 부품 섹션 끝
+  -20 PPSL0040 / -21 PIPE, PE, ...        <- 자재 리스트. 부품의 pos = 이 리스트의 1-based 순번
+```
+
+* 좌표 단위 **1/100 mm** (DN50 LR 90°엘보 center-to-end = 7620 → 76.2 mm 로 확인)
+* 주요 코드: 100 Pipe, 35/36 Elbow(입/출), 45/46/47 Tee(주관 입/분기/주관 출),
+  40/41/42 Olet(주관 분할/분기 부품/주관), 41 + bore 0 = Earth lug, 55 Reducer,
+  105 Flange, 107 Blind, 110 Gasket, 115 Bolt(qty, 길이), 120 End/연결부, 126 Coupling,
+  130 Valve, 90/93 Instrument, 95/96 Spectacle·Spacer, 102 Plug, 150 Support,
+  149 Flow arrow / Note, -30 CONT. ON/FROM, -31 Nozzle 연결, -33 분기 끝
+* -6xx = Title block. -628~-645 은 Rev 이력 3칸(번호·날짜·내용·작성·검토·승인).
+  -610~-627 의 의미는 샘플에서 추정한 것이라 리포트에 "(추정)"으로 표시합니다.
+
+## 알려진 한계 / 확인 필요
+
+* 좌표 허용오차 2 mm. 그 이하의 미세 이동은 무시합니다.
+* -610~-627 필드의 정확한 의미는 프로젝트 Isodraft 설정(ISOTEXT, 옵션 파일)을 보고 확정 필요.
+* 실제 A/B 폴더로 돌려보며 노이즈(불필요한 변경 표시)를 조정해야 합니다.
+
+## 테스트
+
+```
+python tests/make_b_samples.py      # A 샘플에 의도적인 변경을 넣어 B 생성
+python -m pytest tests
+```

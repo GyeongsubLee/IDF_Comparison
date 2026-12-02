@@ -1,97 +1,222 @@
-"""HTML + CSV report writer."""
+"""Excel (Summary + Data) and HTML report writers.
+
+Summary : one row per ISO sheet -> what kind of change (Routing / Condition / BM ...)
+          with links to <ISO>_Markedup.pdf, <ISO>_Comparison.pdf and the Data rows.
+Data    : every single change (#No = number shown on the Markedup PDF).
+"""
 from __future__ import annotations
 
 import csv
 import datetime as dt
 import html
+import os
 from pathlib import Path
 
-from .compare import CATS
+# Summary flag columns: (header, test(change) -> bool)
+FLAGS = [
+    ("Routing", lambda c: c.cat == "Routing"),
+    ("Condition", lambda c: c.cat == "속성" and not c.what.startswith(("REV", "ISO", "Sheet"))),
+    ("BM", lambda c: c.cat == "BM"),
+    ("Support", lambda c: c.cat == "Support"),
+    ("Tag/Symbol", lambda c: c.cat in ("Tag", "Symbol")),
+    ("연결/Note", lambda c: c.cat in ("연결", "Note")),
+    ("Rev/ISO", lambda c: c.cat == "속성" and c.what.startswith(("REV", "ISO", "Sheet"))),
+]
+DATA_HEAD = ["ISO", "Line", "Sheet", "No", "구분", "변경유형", "항목", "이전 (A 이슈본)",
+             "현재 (B 3D)", "위치", "도면표시", "A 폴더", "B 폴더"]
 
-STATUS_CLASS = {"변경없음": "ok", "변경": "chg", "신규(B만)": "new", "미생성(A만)": "gone"}
+
+def _iso_name(sh, fallback):
+    """ISO No-Sheet (title block -600), else -601 + sheet, else the IDF name."""
+    if not sh:
+        return fallback
+    if sh.attrs.get(-600):
+        return sh.attrs[-600]
+    if sh.attrs.get(-601):
+        return f"{sh.attrs[-601]}-{sh.sheet}"
+    return sh.path.stem
 
 
-def write_csv(results, path):
+def build_rows(results, pdfs):
+    """-> (summary rows, data rows). Summary row per ISO sheet."""
+    summary, data = [], []
+    for r in results:
+        sheets = sorted(set(r.old.sheets if r.old else {}) | set(r.new.sheets if r.new else {}))
+        first_data = len(data)
+        for c in r.changes:
+            ash = r.old.sheets.get(c.sheet) if (r.old and c.sheet) else None
+            mk = pdfs.get((r.name, c.sheet), {}) if c.sheet else {}
+            marked = mk.get("marked", {}).get(c.no)
+            if not c.sheet:   # pipeline-wide change: marked on any sheet?
+                marked = any(v.get("marked", {}).get(c.no) for (n, _s), v in pdfs.items() if n == r.name)
+            data.append({
+                "ISO": _iso_name(ash, ""), "Line": r.name, "Sheet": c.sheet or "전체",
+                "No": f"#{c.no}", "구분": c.cat, "변경유형": c.kind, "항목": c.what,
+                "이전 (A 이슈본)": c.old, "현재 (B 3D)": c.new, "위치": c.where,
+                "도면표시": "O" if marked else "-",
+                "A 폴더": r.a_folder(c.sheet), "B 폴더": r.b_folder()})
+        for sid in sheets:
+            ash = r.old.sheets.get(sid) if r.old else None
+            bsh = r.new.sheets.get(sid) if r.new else None
+            rel = [c for c in r.changes if c.sheet in (sid, "")]
+            if r.status in ("신규(B만)", "미생성(A만)"):
+                status = r.status
+            elif not ash:
+                status = "Sheet 추가(B)"
+            elif not bsh:
+                status = "Sheet 삭제(B 없음)"
+            else:
+                status = "변경" if rel else "변경없음"
+            pdf = pdfs.get((r.name, sid), {})
+            summary.append({
+                "ISO": _iso_name(ash or bsh, r.name), "Line": r.name, "Sheet": sid,
+                "상태": status,
+                "flags": {h: sum(1 for c in rel if f(c)) for h, f in FLAGS},
+                "건수": len(rel),
+                "Rev": f"{r.orev} → {r.nrev}",
+                "A 폴더": str(ash.path.parent) if ash else "",
+                "B 폴더": str(bsh.path.parent) if bsh else "",
+                "markedup": pdf.get("markedup"), "comparison": pdf.get("comparison"),
+                "data_row": first_data if r.changes else None,
+            })
+    return summary, data
+
+
+# ---------------------------------------------------------------- Excel
+def write_xlsx(results, path, pdfs=None, old_dir="", new_dir=""):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.hyperlink import Hyperlink
+
+    pdfs = pdfs or {}
+    base = Path(path).resolve().parent
+    summary, data = build_rows(results, pdfs)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+    wd = wb.create_sheet("Data")
+
+    head_font = Font(bold=True, color="FFFFFF")
+    head_fill = PatternFill("solid", fgColor="1F3864")
+    link_font = Font(color="0563C1", underline="single")
+    flag_fill = PatternFill("solid", fgColor="FCE4D6")
+    status_fill = {"변경": "FFF2CC", "신규(B만)": "DDEBF7", "미생성(A만)": "F8CBAD",
+                   "Sheet 추가(B)": "DDEBF7", "Sheet 삭제(B 없음)": "F8CBAD", "변경없음": "E2EFDA"}
+
+    # Data sheet first (Summary links point into it)
+    wd.append(DATA_HEAD)
+    for row in data:
+        wd.append([row[h] for h in DATA_HEAD])
+
+    ws.append([f"IDF 비교 Summary   A(이슈본): {old_dir}   B(현재 3D): {new_dir}   "
+               f"생성 {dt.datetime.now():%Y-%m-%d %H:%M}"])
+    ws.append([])
+    shead = ["ISO", "Line", "Sheet", "상태", *[h for h, _ in FLAGS], "건수",
+             "Markedup", "Comparison", "Data", "Rev (A → B)", "A 폴더", "B 폴더"]
+    ws.append(shead)
+    hrow = 3
+    for s in summary:
+        ws.append([s["ISO"], s["Line"], s["Sheet"], s["상태"],
+                   *[("●" if s["flags"][h] else "") for h, _ in FLAGS], s["건수"] or "",
+                   "", "", "", s["Rev"], s["A 폴더"], s["B 폴더"]])
+        rr = ws.max_row
+        ws.cell(rr, 4).fill = PatternFill("solid", fgColor=status_fill.get(s["상태"], "FFFFFF"))
+        for i, (h, _f) in enumerate(FLAGS):
+            cell = ws.cell(rr, 5 + i)
+            cell.alignment = Alignment(horizontal="center")
+            if s["flags"][h]:
+                cell.fill = flag_fill
+                cell.font = Font(bold=True, color="C00000")
+        col = 5 + len(FLAGS) + 1
+        for j, key in enumerate(("markedup", "comparison")):
+            p = s[key]
+            if p:
+                cell = ws.cell(rr, col + j, "열기")
+                cell.hyperlink = os.path.relpath(Path(p).resolve(), base)
+                cell.font = link_font
+        if s["data_row"] is not None:
+            cell = ws.cell(rr, col + 2, "Data")
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'Data'!A{s['data_row'] + 2}")
+            cell.font = link_font
+
+    for sheet, hr, ncol in ((ws, hrow, len(shead)), (wd, 1, len(DATA_HEAD))):
+        for c in range(1, ncol + 1):
+            cell = sheet.cell(hr, c)
+            cell.font, cell.fill = head_font, head_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        sheet.auto_filter.ref = f"A{hr}:{get_column_letter(ncol)}{max(sheet.max_row, hr)}"
+        sheet.freeze_panes = sheet.cell(hr + 1, 3)
+    widths_s = [42, 40, 6, 16] + [10] * len(FLAGS) + [6, 10, 11, 7, 28, 50, 50]
+    widths_d = [40, 40, 6, 6, 9, 10, 60, 40, 40, 40, 8, 50, 50]
+    for sheet, widths in ((ws, widths_s), (wd, widths_d)):
+        for i, w in enumerate(widths, 1):
+            sheet.column_dimensions[get_column_letter(i)].width = w
+    ws["A1"].font = Font(bold=True, size=12)
+    wb.save(path)
+
+
+def write_csv(results, path, pdfs=None):
+    """Fallback when openpyxl is not installed."""
+    _summary, data = build_rows(results, pdfs or {})
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["Pipeline", "상태", "No", "구분", "변경유형", "항목", "이전(A)", "현재(B)", "위치",
-                    "A 폴더(ISO)", "B 폴더"])
-        for r in results:
-            if not r.changes:
-                w.writerow([r.name, r.status, "", "", "", "", "", "", "", r.a_folder(), r.b_folder()])
-            for c in r.changes:
-                w.writerow([r.name, r.status, f"#{c.no}", c.cat, c.kind, c.what, c.old, c.new, c.where,
-                            r.a_folder(c.sheet), r.b_folder()])
+        w.writerow(DATA_HEAD)
+        for row in data:
+            w.writerow([row[h] for h in DATA_HEAD])
 
 
+# ---------------------------------------------------------------- HTML
 def write_html(results, path, old_dir, new_dir, pdfs=None):
-    pdfs = pdfs or {}
-    base = Path(path).parent
     e = html.escape
-    rows, details = [], []
-    totals = {s: 0 for s in STATUS_CLASS}
-    for i, r in enumerate(results):
-        totals[r.status] = totals.get(r.status, 0) + 1
-        so = len(r.old.sheets) if r.old else "-"
-        sn = len(r.new.sheets) if r.new else "-"
-        cells = "".join(
-            f'<td class="num{" hot" if r.count(c) else ""}">{r.count(c) or ""}</td>' for c in CATS)
-        link = f'<a href="#p{i}">{e(r.name)}</a>' if r.changes else e(r.name)
-        afold = "<br>".join(e(Path(f).name) for f in (r.old.folders() if r.old else []))
-        rows.append(
-            f'<tr data-status="{e(r.status)}"><td>{link}</td>'
-            f'<td><span class="badge {STATUS_CLASS.get(r.status, "")}">{e(r.status)}</span></td>'
-            f'<td class="where" title="{e(r.a_folder())}">{afold}</td><td>{so} → {sn}</td><td class="rev">{e(r.orev)}<br>→ {e(r.nrev)}</td>{cells}</tr>')
-        if r.changes:
-            trs = "".join(
-                f'<tr><td>#{c.no}</td><td><span class="cat">{e(c.cat)}</span></td><td>{e(c.kind)}</td><td>{e(c.what)}</td>'
-                f'<td class="old">{e(c.old)}</td><td class="new">{e(c.new)}</td><td class="where">{e(c.where)}</td></tr>'
-                for c in r.changes)
-            plinks = " ".join(
-                f'<a href="{e(str(p.relative_to(base)) if p.is_relative_to(base) else str(p))}">PDF Sheet {s}</a>'
-                for (nm, s), p in sorted(pdfs.items()) if nm == r.name)
-            paths = "<br>".join(f"A: {e(f)}" for f in r.old.folders()) + "<br>" + \
-                "<br>".join(f"B: {e(f)}" for f in r.new.folders())
-            details.append(
-                f'<section id="p{i}"><h3>{e(r.name)}</h3><div class="where">{paths}<br>주석 PDF: {plinks or "-"}</div>'
-                f'<table class="det"><thead><tr><th>No</th><th>구분</th><th>유형</th><th>항목</th>'
-                f'<th>이전 (A, 이슈본)</th><th>현재 (B, 3D)</th><th>위치</th></tr></thead>'
-                f'<tbody>{trs}</tbody></table></section>')
+    pdfs = pdfs or {}
+    base = Path(path).resolve().parent
+    summary, data = build_rows(results, pdfs)
 
-    head = "".join(f"<th>{c}</th>" for c in CATS)
-    summary = " · ".join(f"{k} <b>{v}</b>" for k, v in totals.items())
+    def link(p, text):
+        if not p:
+            return ""
+        return f'<a href="{e(os.path.relpath(Path(p).resolve(), base).replace(os.sep, "/"))}">{text}</a>'
+
+    rows = []
+    for s in summary:
+        flags = "".join(f'<td class="f{" on" if s["flags"][h] else ""}">{"●" if s["flags"][h] else ""}</td>'
+                        for h, _ in FLAGS)
+        dl = f'<a href="#d{s["data_row"]}">Data</a>' if s["data_row"] is not None else ""
+        rows.append(
+            f'<tr data-status="{e(s["상태"])}"><td>{e(s["ISO"])}<div class="sub">{e(s["Line"])}'
+            f' · Sheet {e(s["Sheet"])}</div><div class="sub">{"A: " + e(s["A 폴더"]) if s["A 폴더"] else "B: " + e(s["B 폴더"])}</div></td>'
+            f'<td><span class="st">{e(s["상태"])}</span></td>{flags}<td class="n">{s["건수"] or ""}</td>'
+            f'<td>{link(s["markedup"], "Markedup")}</td><td>{link(s["comparison"], "Comparison")}</td>'
+            f'<td>{dl}</td></tr>')
+    drows = "".join(
+        f'<tr id="d{i}"><td>{e(d["Line"])}<div class="sub">{e(d["ISO"])}</div></td><td>{e(d["No"])}</td>'
+        f'<td><b>{e(d["구분"])}</b></td><td>{e(d["변경유형"])}</td><td>{e(d["항목"])}</td>'
+        f'<td class="old">{e(d["이전 (A 이슈본)"])}</td><td class="new">{e(d["현재 (B 3D)"])}</td>'
+        f'<td class="sub">{e(d["위치"])}</td><td class="n">{e(d["도면표시"])}</td></tr>'
+        for i, d in enumerate(data))
+    fhead = "".join(f"<th>{h}</th>" for h, _ in FLAGS)
     doc = f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IDF 비교 리포트</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>IDF 비교 Summary</title>
 <style>
-:root{{--bg:#fff;--fg:#1d2330;--mut:#6b7280;--line:#e5e7eb;--chg:#b45309;--chgbg:#fef3c7;
---new:#1d4ed8;--newbg:#dbeafe;--gone:#b91c1c;--gonebg:#fee2e2;--ok:#047857;--okbg:#d1fae5;--hot:#fff7ed}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#111418;--fg:#e5e7eb;--mut:#9ca3af;--line:#2a2f37;
---chgbg:#3b2a0a;--chg:#fbbf24;--newbg:#172554;--new:#93c5fd;--gonebg:#3f1515;--gone:#fca5a5;--okbg:#0b2e22;--ok:#6ee7b7;--hot:#2a1f10}}}}
-body{{font:14px/1.45 system-ui,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--fg);margin:24px}}
-h1{{font-size:20px;margin:0 0 4px}} .meta{{color:var(--mut);margin-bottom:16px}}
-table{{border-collapse:collapse;width:100%;margin-bottom:20px}}
-th,td{{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}}
-th{{position:sticky;top:0;background:var(--bg);font-weight:600}}
-td.num{{text-align:center}} td.hot{{background:var(--hot);font-weight:700}}
-.badge{{padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap}}
-.ok{{background:var(--okbg);color:var(--ok)}} .chg{{background:var(--chgbg);color:var(--chg)}}
-.new{{background:var(--newbg);color:var(--new)}} .gone{{background:var(--gonebg);color:var(--gone)}}
-td.old{{color:var(--gone)}} td.new{{color:var(--ok)}} .rev,.where{{color:var(--mut);font-size:12px}}
-.cat{{font-weight:600}} section{{margin-top:28px}} h3{{font-size:15px}}
-.filters label{{margin-right:12px}}
+body{{font:14px/1.45 system-ui,"Malgun Gothic",sans-serif;margin:24px;color:#1d2330;background:#fff}}
+h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:16px;margin-top:32px}} .meta,.sub{{color:#6b7280;font-size:12px}}
+table{{border-collapse:collapse;width:100%}} th,td{{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}}
+th{{position:sticky;top:0;background:#1f3864;color:#fff;font-weight:600;white-space:nowrap}}
+td.f{{text-align:center;color:#c00000;font-weight:700}} td.f.on{{background:#fce4d6}} td.n{{text-align:center}}
+td.old{{color:#b91c1c}} td.new{{color:#047857}} tr:target{{background:#fff7cc}}
+tr[data-status="변경"] .st{{background:#fff2cc}} tr[data-status="변경없음"] .st{{background:#e2efda}}
+.st{{padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap;background:#ddebf7}}
 </style></head><body>
-<h1>IDF 비교 리포트 (이슈 ISO ↔ 현재 3D)</h1>
-<div class="meta">A(이슈본): {e(str(old_dir))}<br>B(현재 3D): {e(str(new_dir))}<br>
-생성: {dt.datetime.now():%Y-%m-%d %H:%M} · {summary}</div>
-<div class="filters"><label><input type="checkbox" id="hideok" checked> 변경없음 숨기기</label></div>
-<table id="sum"><thead><tr><th>Pipeline</th><th>상태</th><th>A 폴더 (ISO)</th><th>Sheet</th><th>Rev (A → B)</th>{head}</tr></thead>
+<h1>IDF 비교 Summary</h1>
+<div class="meta">A(이슈본): {e(str(old_dir))} · B(현재 3D): {e(str(new_dir))} · 생성 {dt.datetime.now():%Y-%m-%d %H:%M}</div>
+<p><label><input type="checkbox" id="hideok" checked> 변경없음 숨기기</label></p>
+<table id="sum"><thead><tr><th>ISO</th><th>상태</th>{fhead}<th>건수</th><th>Markedup</th><th>Comparison</th><th>Data</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table>
-{''.join(details)}
-<script>
-const cb=document.getElementById('hideok');
-function f(){{document.querySelectorAll('#sum tbody tr').forEach(tr=>{{
-tr.style.display=(cb.checked&&tr.dataset.status==='변경없음')?'none':''}})}}
-cb.addEventListener('change',f);f();
-</script></body></html>"""
+<h2>Data (변경 상세, #No = Markedup PDF 번호)</h2>
+<table><thead><tr><th>Line / ISO</th><th>No</th><th>구분</th><th>유형</th><th>항목</th><th>이전 (A)</th><th>현재 (B)</th><th>위치</th><th>도면표시</th></tr></thead>
+<tbody>{drows}</tbody></table>
+<script>const cb=document.getElementById('hideok');function f(){{document.querySelectorAll('#sum tbody tr').forEach(t=>{{
+t.style.display=(cb.checked&&t.dataset.status==='변경없음')?'none':''}})}}cb.addEventListener('change',f);f();</script>
+</body></html>"""
     Path(path).write_text(doc, encoding="utf-8")

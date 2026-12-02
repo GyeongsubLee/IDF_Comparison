@@ -45,22 +45,38 @@ def test_compare_finds_expected_changes():
     assert not any("00087" in (c.what + c.where) for c in pa.changes)
 
 
-def test_pdf_annotation(tmp_path):
+def test_pdf_and_excel(tmp_path):
     import pytest
     from idfcompare import pdf_annotate
+    from idfcompare.report import write_html, write_xlsx
     if not pdf_annotate.available():
         pytest.skip("pymupdf not installed")
     subprocess.run([sys.executable, str(ROOT / "tests" / "make_sample_pdfs.py")], check=True)
-    # B has AFTER ISO PDFs -> page 1 marked BEFORE, 2 AFTER, 3 overlay, 4 change list
     results = compare_sets(S / "A", S / "B", log=lambda *_: None)
     out = pdf_annotate.annotate_results(results, tmp_path, log=lambda *_: None)
     assert len(out) == 2
     import pymupdf
-    doc = pymupdf.open(out[("19900-07-1000/101-PA-0002-SPC1A00XX09", "02")])
+    e = out[("19900-07-1000/101-PA-0002-SPC1A00XX09", "02")]
+    assert e["markedup"].name.endswith("-02_Markedup.pdf")
+    assert e["comparison"].name.endswith("-02_Comparison.pdf")
+    doc = pymupdf.open(e["markedup"])
+    assert doc.page_count == 1
     titles = {a.info["title"] for a in doc[0].annots() if a.info.get("title")}
     assert any(t.startswith("#2 Tag") for t in titles)          # valve tag marked
     assert any("Support" in t for t in titles)                    # support marked
-    assert doc.page_count == 4
-    assert "AFTER" in doc[1].get_text() and "겹쳐보기" in doc[2].get_text()
-    assert doc[2].get_images()                                    # overlay raster
-    assert "IDF 변경 목록" in doc[3].get_text()
+    cmp = pymupdf.open(e["comparison"])
+    assert cmp.page_count == 1 and cmp[0].get_images()            # red/blue overlay
+
+    openpyxl = pytest.importorskip("openpyxl")
+    xl = tmp_path / "IDF_Report.xlsx"
+    write_xlsx(results, xl, out)
+    write_html(results, tmp_path / "IDF_Summary.html", "A", "B", out)
+    wb = openpyxl.load_workbook(xl)
+    rows = list(wb["Summary"].iter_rows(min_row=4))
+    pa = next(r for r in rows if r[1].value.endswith("PA-0002-SPC1A00XX09"))
+    head = [c.value for c in next(wb["Summary"].iter_rows(min_row=3, max_row=3))]
+    val = dict(zip(head, pa))
+    assert val["ISO"].value == "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00016-02"
+    assert val["Condition"].value == "●" and val["Routing"].value is None
+    assert val["Markedup"].hyperlink.target.endswith("_Markedup.pdf")
+    assert val["Data"].hyperlink.location.startswith("'Data'!A")

@@ -11,34 +11,31 @@ python -m idfcompare  <A_이슈본_폴더>  <B_현재_폴더>  -o <리포트_폴
   Title block의 최신 Rev(-628/-634/-640) → 파일 수정시각 순으로 가장 최신 것을 사용합니다.
 * 비교 단위는 **Pipeline**(‑6 레코드에서 Sheet 번호를 뗀 이름)입니다. Sheet 분할이 바뀌어도
   좌표가 글로벌 좌표라서 Pipeline 전체로 합쳐서 비교합니다.
-* 출력
-  * `IDF_compare.html` : 요약표(Pipeline, A 폴더=ISO No, 변경 건수) + Pipeline별 상세(A/B 경로 포함)
-  * `IDF_compare.csv` : 엑셀용 (UTF-8 BOM), 변경마다 `#번호`와 A 폴더 경로
-  * `pdf/<ISO No-Sheet>_IDF비교.pdf` : **이슈 PDF에 변경 위치를 주석으로 표시한 사본** (아래 참고)
-* Python 3.9+. PDF 주석에는 PyMuPDF 필요: `pip install pymupdf` (없으면 PDF만 생략, `--no-pdf`로 끌 수 있음)
+* 출력 (리포트 폴더)
+  * `IDF_Report.xlsx`
+    * **Summary** 시트: ISO(Sheet)당 1줄. Routing / Condition / BM / Support / Tag·Symbol / 연결·Note / Rev·ISO
+      중 어떤 변경인지 ● 표시 + 링크 (`Markedup`, `Comparison` PDF 열기, `Data` 시트의 해당 행으로 이동)
+    * **Data** 시트: 변경 1건당 1줄 (`#No` = Markedup PDF에 찍힌 번호), 필터/틀고정 설정
+  * `IDF_Summary.html` : 같은 Summary + Data를 브라우저로 (링크 클릭)
+  * `pdf/<원본PDF명>_Markedup.pdf` : 이슈 ISO에 변경 위치를 `#번호`로 표시
+  * `pdf/<원본PDF명>_Comparison.pdf` : BEFORE(빨강) / AFTER(파랑) 겹쳐보기 — B 폴더에 같은 Sheet의 ISO PDF가 있을 때만
+* Python 3.9+, `pip install pymupdf openpyxl`
+  (pymupdf 없으면 PDF 생략, openpyxl 없으면 엑셀 대신 CSV)
 
-## 이슈 PDF 주석
+## Markedup / Comparison PDF
 
 A 폴더 구조는 `A\<ISO No>\IDF_....IDF` + `<ISO No>-<Sheet>.pdf` (Title block -600 값) 를 가정합니다.
+B 폴더의 AFTER ISO PDF도 같은 규칙(IDF 옆, 같은 파일명)으로 찾습니다.
 
-* 이슈 ISO는 축척이 없는(Isodraft) 도면이라 3D 좌표를 도면 위치로 직접 바꿀 수 없습니다.
-  그래서 **이슈 도면에 인쇄된 글자**를 기준으로 표시합니다.
+* **Markedup**: 이슈 ISO는 축척이 없는(Isodraft) 도면이라 3D 좌표를 도면 위치로 바꿀 수 없어,
+  **이슈 도면에 인쇄된 글자**를 기준으로 표시합니다.
   * BM 변경 → BOM 표의 Item code / Support·Tag 변경 → 도면의 Support 번호·Tag
   * Routing(배관 Run) → CUT PIPE LENGTH 표의 이전 길이 / 연결 → CONT. ON 의 라인번호 / 속성 → Title block 값
-* 표시는 색 사각형 + `#번호` (HTML/CSV의 번호와 동일). 사각형에 마우스를 올리면 A→B 내용이 팝업.
-* 신규 부품처럼 이슈 도면에 없는 항목은 위치를 잡을 수 없으므로, PDF 마지막에 붙는
-  **변경 목록 페이지**에 전부 나옵니다 (도면표시 O/- 로 구분).
-* **B(AFTER) 폴더에도 같은 Sheet의 ISO PDF가 있으면** 페이지 구성:
-  1. BEFORE(이슈본) + 변경 표시 (#번호)
-  2. AFTER(현재 3D ISO) 그대로
-  3. 겹쳐보기 — BEFORE만 있는 선/글자 = **빨강**, AFTER만 = **파랑**, 동일 = 회색 (반투명)
-  4. ~ 변경 목록
-  AFTER PDF가 없으면 1페이지 + 변경 목록만 만듭니다.
-  겹쳐보기는 두 PDF를 같은 용지 크기로 맞춰 겹치므로, Title block·BOM·같은 위치의 도면은 잘 비교되지만
-  Isodraft가 배치를 새로 잡은 부분(배관이 바뀌어 도면 전체가 이동)은 전부 빨강/파랑으로 보일 수 있습니다.
-* 원본 PDF는 수정하지 않고 리포트 폴더에 사본을 만듭니다.
-* 전제: PDF의 글자가 **검색 가능한 텍스트**여야 합니다. (AutoCAD에서 SHX 글꼴을 선으로 출력한
-  PDF면 표시가 안 되고 목록 페이지만 붙습니다.)
+  * 색 사각형 + `#번호`, 마우스를 올리면 A→B 내용 팝업. 도면에 없는 신규 항목은 엑셀 Data 시트에만 나옵니다(도면표시 "-").
+* **Comparison**: 두 PDF를 같은 용지 크기로 겹침. BEFORE에만 있는 것 = **빨강**, AFTER에만 = **파랑**, 동일 = 회색.
+  Title block·BOM은 잘 비교되지만, Isodraft가 배치를 새로 잡은 도면 부분은 전부 빨강/파랑으로 보일 수 있습니다.
+* 원본 PDF는 수정하지 않습니다.
+* 전제: PDF 글자가 **검색 가능한 텍스트**여야 Markedup 표시가 됩니다 (SHX 글꼴을 선으로 출력한 PDF는 불가).
 
 ## 검출 항목
 

@@ -151,8 +151,11 @@ def overlay_page(doc, before_page, after_page, label):
     return pg
 
 
-def annotate_sheet(pdf_in: Path, pdf_out: Path, result, sheet_id, changes, header, after_pdf=None):
+def markup_sheet(pdf_in: Path, pdf_out: Path, result, sheet_id, changes):
+    """<원본>_Markedup.pdf : the issued ISO with every change marked (#n)."""
     doc = pymupdf.open(pdf_in)
+    for extra in range(doc.page_count - 1, 0, -1):    # ISO = 1 page per sheet
+        doc.delete_page(extra)
     page = doc[0]
     if page.rotation:
         page.remove_rotation()
@@ -174,98 +177,67 @@ def annotate_sheet(pdf_in: Path, pdf_out: Path, result, sheet_id, changes, heade
             fa = page.add_freetext_annot(lab, f"#{c.no}", fontsize=7, text_color=col,
                                          fill_color=(1, 1, 1), border_width=0)
             fa.update()
-
     n_mark = sum(1 for v in marked.values() if v)
     pr = page.rect
     _put(page, (pr.x0 + 40, pr.y0 + 12),
          f"[IDF 비교] {result.name} Sheet {sheet_id} : 변경 {len(changes)}건, "
-         f"도면 표시 {n_mark}건 (#번호)" +
-         (" | 2p AFTER ISO, 3p 겹쳐보기, 4p~ 변경 목록" if after_pdf else " | 2p~ 변경 목록"),
-         9, (0.85, 0, 0))
-    if after_pdf:
-        adoc = pymupdf.open(after_pdf)
-        if adoc[0].rotation:
-            adoc[0].remove_rotation()
-        doc.insert_pdf(adoc, from_page=0, to_page=0)
-        _put(doc[-1], (pr.x0 + 40, pr.y0 + 12),
-             f"[AFTER - 현재 3D ISO] {Path(after_pdf).name}", 9, (0, 0, 0.85))
-        clean = pymupdf.open(pdf_in)               # without the #n marks
-        if clean[0].rotation:
-            clean[0].remove_rotation()
-        overlay_page(doc, clean[0], adoc[0],
-                     f"[겹쳐보기] BEFORE {Path(pdf_in).name}  vs  AFTER {Path(after_pdf).name}")
-        clean.close()
-        adoc.close()
-    _summary_pages(doc, pr, result, sheet_id, changes, marked, header)
+         f"도면 표시 {n_mark}건 (#번호 = 엑셀 Data 시트 No)", 9, (0.85, 0, 0))
     pdf_out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(pdf_out, garbage=3, deflate=True)
     doc.close()
-    return n_mark
+    return marked
 
 
-def _summary_pages(doc, pr, result, sheet_id, changes, marked, header):
-    cols = [("No", 28), ("구분", 45), ("유형", 50), ("항목", 380), ("A (이슈본)", 255),
-            ("B (현재 3D)", 255), ("도면표시", 40)]
-    lh, fs = 12, 7.5
-    x0, y_top = pr.x0 + 30, pr.y0 + 40
-    rows_per_page = int((pr.height - 140) // lh)
-    chunks = [changes[i:i + rows_per_page] for i in range(0, len(changes), rows_per_page)] or [[]]
-    for pi, chunk in enumerate(chunks):
-        pg = doc.new_page(width=pr.width, height=pr.height)
-        y = y_top
-        _put(pg, (x0, y), f"IDF 변경 목록 - {result.name} (Sheet {sheet_id})  {pi + 1}/{len(chunks)}", 12)
-        y += 16
-        for line in header:
-            _put(pg, (x0, y), line, 7.5, (0.3, 0.3, 0.3), max_w=pr.width - 60)
-            y += 10
-        y += 8
-        x = x0
-        for name, w in cols:
-            _put(pg, (x, y), name, fs)
-            x += w
-        y += 4
-        pg.draw_line((x0, y), (pr.x1 - 30, y), color=(0.6, 0.6, 0.6), width=0.5)
-        y += lh
-        for c in chunk:
-            vals = [f"#{c.no}", c.cat, c.kind, c.what, c.old, c.new,
-                    "O" if marked.get(c.no) else "-"]
-            x = x0
-            for (name, w), v in zip(cols, vals):
-                _put(pg, (x, y), v, fs, COLORS.get(c.cat, (0, 0, 0)) if name in ("No", "구분") else (0, 0, 0),
-                     max_w=w - 6)
-                x += w
-            y += lh
+def comparison_sheet(before_pdf: Path, after_pdf: Path, pdf_out: Path):
+    """<원본>_Comparison.pdf : BEFORE red / AFTER blue overlay, one page."""
+    bdoc, adoc, out = pymupdf.open(before_pdf), pymupdf.open(after_pdf), pymupdf.open()
+    for d in (bdoc, adoc):
+        if d[0].rotation:
+            d[0].remove_rotation()
+    overlay_page(out, bdoc[0], adoc[0],
+                 f"[Comparison] BEFORE {Path(before_pdf).name}  vs  AFTER {Path(after_pdf).name}")
+    pdf_out.parent.mkdir(parents=True, exist_ok=True)
+    out.save(pdf_out, garbage=3, deflate=True)
+    for d in (bdoc, adoc, out):
+        d.close()
 
 
 def annotate_results(results, out_dir, log=print):
-    """Write '<pdf>_IDF비교.pdf' for every A sheet that has changes. -> {(pipeline, sheet): path}"""
+    """For every issued (A) ISO sheet with changes write
+         pdf/<원본>_Markedup.pdf     (issued ISO + change marks)
+         pdf/<원본>_Comparison.pdf   (overlay, only when the AFTER ISO PDF exists in B)
+    -> {(pipeline, sheet): {"markedup": Path, "comparison": Path, "marked": {no: hits}}}"""
     out = {}
     if not available():
-        log("[INFO] PyMuPDF 미설치 -> PDF 주석 생략 (pip install pymupdf)")
+        log("[INFO] PyMuPDF 미설치 -> PDF 생략 (pip install pymupdf)")
         return out
+    pdf_dir = Path(out_dir) / "pdf"
     for r in results:
         if not r.old or not r.changes:
             continue
         for sid, sh in sorted(r.old.sheets.items()):
-            pdf = find_issued_pdf(sh)
-            if not pdf:
-                log(f"[WARN] PDF 없음: {sh.path.parent}")
-                continue
             rel = [c for c in r.changes if c.sheet in (sid, "")]
-            if not rel:
+            pdf = find_issued_pdf(sh)
+            if not rel or not pdf:
+                if rel:
+                    log(f"[WARN] 이슈 PDF 없음: {sh.path.parent}")
                 continue
             bsh = r.new.sheets.get(sid) if r.new else None
             apdf = find_issued_pdf(bsh) if bsh else None
-            header = [f"A IDF : {sh.path}", f"A PDF : {pdf}",
-                      f"B IDF : {bsh.path if bsh else '-'}", f"B PDF : {apdf or '(없음)'}",
-                      f"Rev  : {r.orev}  ->  {r.nrev}"]
-            dst = Path(out_dir) / "pdf" / f"{pdf.stem}_IDF비교.pdf"
+            entry = {}
             try:
-                n = annotate_sheet(pdf, dst, r, sid, rel, header, apdf)
+                mk = pdf_dir / f"{pdf.stem}_Markedup.pdf"
+                entry["marked"] = markup_sheet(pdf, mk, r, sid, rel)
+                entry["markedup"] = mk
+                if apdf:
+                    cp = pdf_dir / f"{pdf.stem}_Comparison.pdf"
+                    comparison_sheet(pdf, apdf, cp)
+                    entry["comparison"] = cp
             except Exception as e:  # damaged / protected PDF
                 log(f"[WARN] {pdf}: {e}")
-                continue
-            out[(r.name, sid)] = dst
-            log(f"  PDF {dst.name}: 변경 {len(rel)}건 중 {n}건 도면 표시"
-                + (" + AFTER/겹쳐보기" if apdf else ""))
+            if entry:
+                out[(r.name, sid)] = entry
+                n = sum(1 for v in entry.get("marked", {}).values() if v)
+                log(f"  {pdf.stem}: 변경 {len(rel)}건 중 {n}건 도면 표시"
+                    + (", Comparison 생성" if "comparison" in entry else ", AFTER PDF 없음"))
     return out

@@ -82,8 +82,37 @@ def test_pdf_and_excel(tmp_path):
     assert rows["19900-07-1000/101-IA-0001-SPC1A00XX06"]["비교결과"].value == "Routing, BM, Symbol 불일치"
     assert rows["19900-07-1000/102-FC-0003-SPC1A00XX06"]["비교결과"].value == "신규 (B에만 있음)"
     assert pa["Markedup"].hyperlink.target.endswith("_Markedup.pdf")
-    assert pa["Data"].hyperlink.location.startswith("'Data'!A")
+    # Data link -> sheet with only this ISO's changes
+    assert pa["Data"].hyperlink.location == "'ISO-00016-02'!A1"
+    wi = wb["ISO-00016-02"]
+    nos = [r[0].value for r in wi.iter_rows(min_row=7) if str(r[0].value or "").startswith("#")]
+    assert sorted(nos) == ["#1", "#2", "#3", "#4"]
+    assert wi["A1"].hyperlink.location == "'Summary'!A1"
     # Data: ISO never blank, no Sheet column
     wd = wb["Data"]
     assert "Sheet" not in [c.value for c in wd[1]]
     assert all(r[0].value for r in wd.iter_rows(min_row=2))
+
+
+def test_report_without_pdf(tmp_path):
+    """ISO gen without PDF is normal: report is written, PDF links stay empty."""
+    import pytest
+    openpyxl = pytest.importorskip("openpyxl")
+    from idfcompare.report import write_xlsx
+    results = compare_sets(S / "A", S / "B", log=lambda *_: None)
+    xl = tmp_path / "IDF_Report.xlsx"
+    write_xlsx(results, xl, {})
+    ws = openpyxl.load_workbook(xl)["Summary"]
+    assert all(r[3].value is None and r[4].value is None for r in ws.iter_rows(min_row=2))
+    assert any(r[5].value == "보기" for r in ws.iter_rows(min_row=2))
+
+
+def test_dia_is_bm():
+    from idfcompare.compare import Pipeline, compare_pipeline
+    a = parse_idf(S / "A" / "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00014" /
+                  "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF")
+    b = parse_idf(S / "A" / "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00014" /
+                  "IDF_19900-07-1000-101-IA-0001-SPC1A00XX06-01.IDF")
+    b.attrs[-627] = "9.9"
+    ch, _o, _n = compare_pipeline(Pipeline("x", {"01": a}), Pipeline("x", {"01": b}))
+    assert [(c.cat, c.what) for c in ch] == [("BM", "DIA (Weld inch)")]

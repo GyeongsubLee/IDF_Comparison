@@ -200,8 +200,9 @@ def compare_pipeline(old: Pipeline, new: Pipeline):
         osa, nsa = old.sheets[s].attrs, new.sheets[s].attrs
         for code in SHEET_ATTRS:
             o, n = osa.get(code, ""), nsa.get(code, "")
-            if o != n:
-                ch.append(Change("속성", "변경", ATTR_LABELS.get(code, f"속성 {code}"), o, n,
+            if o != n:   # -627 DIA (weld inch) is a material quantity -> BM
+                ch.append(Change("BM" if code == -627 else "속성", "변경",
+                                 ATTR_LABELS.get(code, f"속성 {code}"), o, n,
                                  f"Sheet {s}", sheet=s, anchors=[o] if len(o) >= 3 else []))
 
     # 2. BM

@@ -212,15 +212,17 @@ def annotate_results(results, out_dir, log=print):
         log("[INFO] PyMuPDF 미설치 -> PDF 생략 (pip install pymupdf)")
         return out
     pdf_dir = Path(out_dir) / "pdf"
+    no_pdf = 0                      # ISO gen without PDF is a normal case
     for r in results:
         if not r.old or not r.changes:
             continue
         for sid, sh in sorted(r.old.sheets.items()):
             rel = [c for c in r.changes if c.sheet in (sid, "")]
             pdf = find_issued_pdf(sh)
-            if not rel or not pdf:
-                if rel:
-                    log(f"[WARN] 이슈 PDF 없음: {sh.path.parent}")
+            if not rel:
+                continue
+            if not pdf:
+                no_pdf += 1
                 continue
             bsh = r.new.sheets.get(sid) if r.new else None
             apdf = find_issued_pdf(bsh) if bsh else None
@@ -240,4 +242,6 @@ def annotate_results(results, out_dir, log=print):
                 n = sum(1 for v in entry.get("marked", {}).values() if v)
                 log(f"  {pdf.stem}: 변경 {len(rel)}건 중 {n}건 도면 표시"
                     + (", Comparison 생성" if "comparison" in entry else ", AFTER PDF 없음"))
+    if no_pdf:
+        log(f"  이슈 PDF가 없는 ISO {no_pdf}개 -> Markedup/Comparison 없이 리포트만 작성")
     return out

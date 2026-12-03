@@ -16,12 +16,16 @@ python -m idfcompare  <A_이슈본_폴더>  <B_현재_폴더>  -o <리포트_폴
     * **Summary** 시트: ISO당 1줄 — `ISO | Line | 비교결과 | Markedup | Comparison | Data`
       * 비교결과: 이상 없으면 `-`, 다르면 `Routing, Condition, BM 불일치` 처럼 한 칸에
         (순서: Routing, Condition, BM, Support, Symbol, Tag, 연결/Note). B에만/A에만 있는 ISO는 그렇게 표기
-      * Markedup / Comparison 클릭 → PDF 열림, Data 클릭 → Data 시트의 그 ISO 첫 행
-    * **Data** 시트: 변경 1건당 1줄 (`No` = Markedup PDF에 찍힌 `#번호`), 필터/틀고정 설정
+      * Markedup / Comparison 클릭 → PDF 열림 (PDF가 없으면 빈칸)
+      * Data `보기` 클릭 → **그 ISO 전용 시트**(시트명 예: `ISO-00102-01`): 그 ISO의 변경만
+        Routing / Condition / BM / Support / Symbol / Tag / 연결·Note 묶음으로 표시, `← Summary` 로 복귀
+    * **Data** 시트 (맨 뒤): 전체 ISO의 변경 1건당 1줄 (`No` = Markedup PDF의 `#번호`), 필터용
+    * DIA(627, Weld inch)는 BM으로 분류
     * REV/ISO 번호는 비교하지 않음 (최신 이슈본 vs 3D 비교 목적)
-  * `IDF_Summary.html` : 같은 Summary + Data를 브라우저로 (링크 클릭)
+  * `IDF_Summary.html` : 같은 Summary. `보기`를 누르면 선택한 ISO의 변경만 아래에 표시
   * `pdf/<원본PDF명>_Markedup.pdf` : 이슈 ISO에 변경 위치를 `#번호`로 표시
   * `pdf/<원본PDF명>_Comparison.pdf` : BEFORE(빨강) / AFTER(파랑) 겹쳐보기 — B 폴더에 같은 Sheet의 ISO PDF가 있을 때만
+* **PDF 없이 ISO gen 한 경우도 정상 동작**: PDF가 없으면 Markedup/Comparison만 건너뛰고 리포트는 그대로 만듭니다.
 * Python 3.9+, `pip install pymupdf openpyxl`
   (pymupdf 없으면 PDF 생략, openpyxl 없으면 엑셀 대신 CSV)
 

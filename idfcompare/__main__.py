@@ -29,7 +29,7 @@ def main():
         rep = out / "IDF_Report.csv"
     changed = sum(1 for r in results if r.status != "변경없음")
     print(f"Pipeline {len(results)}개 비교, 변경/신규/누락 {changed}개")
-    print(f"리포트: {rep}  /  {out / 'IDF_Summary.html'}  /  {out / 'pdf'}")
+    print(f"리포트: {rep}  /  {out / 'IDF_Summary.html'}" + (f"  /  {out / 'pdf'}" if pdfs else ""))
 
 
 if __name__ == "__main__":

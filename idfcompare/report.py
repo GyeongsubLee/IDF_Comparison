@@ -1,10 +1,9 @@
 """Excel / HTML report writers.
 
 Excel  : Summary   one row per ISO -> 비교결과 ("-" or "Routing, BM 불일치")
-                   + links to Markedup / Comparison PDF and to the ISO's own sheet
-         <ISO>     one sheet per ISO with differences: only that ISO's changes,
-                   grouped (Routing, Condition, BM, ...), link back to Summary
-         Data      every change of every ISO (for filtering / sorting)
+                   + links to Markedup / Comparison PDF and to Data
+         Data      ISO 선택칸(드롭다운) + FILTER: only the chosen ISO's changes
+         _raw      (hidden) all changes, source of the filter
 HTML   : same Summary; clicking Data shows only the selected ISO's changes.
 PDF links are left empty when no ISO PDF exists (ISO gen without PDF is normal).
 """
@@ -13,7 +12,6 @@ from __future__ import annotations
 import csv
 import html
 import os
-import re
 from pathlib import Path
 
 # group order used for 비교결과 text and for the ISO sheets: (label, categories)
@@ -95,131 +93,92 @@ def build_rows(results, pdfs):
     return summary, data
 
 
-def _sheet_title(iso, used):
-    """Excel sheet name (max 31 chars, unique): 'ISO-00102-01' part of the ISO No."""
-    i = iso.upper().find("ISO-")
-    name = iso[i:] if i >= 0 else iso
-    name = re.sub(r"[\[\]:*?/\\']", "_", name)[-31:] or "ISO"
-    base, k = name, 2
-    while name.lower() in used or name.lower() in ("summary", "data"):
-        suf = f"~{k}"
-        name, k = base[:31 - len(suf)] + suf, k + 1
-    used.add(name.lower())
-    return name
-
-
 # ---------------------------------------------------------------- Excel
 def write_xlsx(results, path, pdfs=None, old_dir="", new_dir=""):
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    from openpyxl.worksheet.hyperlink import Hyperlink
+    """Summary + Data (ISO 선택칸 + FILTER) + hidden _raw.  Needs XlsxWriter.
+    Data!A2 is a drop-down of ISOs; the FILTER formula below shows only that
+    ISO's changes (empty = all). Requires Excel 2021 / 365 (dynamic arrays)."""
+    import xlsxwriter
 
     pdfs = pdfs or {}
     base = Path(path).resolve().parent
     summary, data = build_rows(results, pdfs)
-    head_font = Font(bold=True, color="FFFFFF")
-    head_fill = PatternFill("solid", fgColor="1F3864")
-    link_font = Font(color="0563C1", underline="single")
-    bad_fill = PatternFill("solid", fgColor="FCE4D6")
-    new_fill = PatternFill("solid", fgColor="DDEBF7")
-    band_fill = PatternFill("solid", fgColor="D9E1F2")
-    wrap = Alignment(wrap_text=True, vertical="top")
+    order = {label: k for k, (label, _c) in enumerate(GROUPS)}
+    data_sorted = sorted(data, key=lambda d: (d["Line"], d["ISO"], order.get(d["구분"], 99),
+                                              int(d["No"][1:])))
+    isos = [s["ISO"] for s in summary if s["rows"]]
 
-    def header(ws, row, names):
-        for c, n in enumerate(names, 1):
-            cell = ws.cell(row, c, n)
-            cell.font, cell.fill = head_font, head_fill
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+    wb = xlsxwriter.Workbook(str(path))
+    F = wb.add_format
+    head = F({"bold": True, "font_color": "white", "bg_color": "#1F3864", "align": "center",
+              "valign": "vcenter", "border": 1, "border_color": "#BFBFBF"})
+    link = F({"font_color": "#0563C1", "underline": 1})
+    bad = F({"bold": True, "font_color": "#C00000", "bg_color": "#FCE4D6"})
+    new = F({"bold": True, "font_color": "#C00000", "bg_color": "#DDEBF7"})
+    center = F({"align": "center"})
+    wrap = F({"text_wrap": True, "valign": "top"})
 
-    def widths(ws, ws_w):
-        for i, w in enumerate(ws_w, 1):
-            ws.column_dimensions[get_column_letter(i)].width = w
+    # --- Summary
+    ws = wb.add_worksheet("Summary")
+    ws.write_row(0, 0, SUMMARY_HEAD, head)
+    for r, s in enumerate(summary, 1):
+        ws.write(r, 0, s["ISO"])
+        ws.write(r, 1, s["Line"])
+        res = s["비교결과"]
+        ws.write(r, 2, res, center if res == "-" else bad if res.endswith("불일치") else new)
+        for c, key, text in ((3, "markedup", "Markedup"), (4, "comparison", "Comparison")):
+            if s[key]:
+                ws.write_url(r, c, "external:" + os.path.relpath(Path(s[key]).resolve(), base), link, text)
+        if s["rows"]:
+            ws.write_url(r, 5, "internal:'Data'!A2", link, "보기",
+                         tip="Data 시트의 ISO 선택칸으로 이동 → 드롭다운에서 ISO 선택")
+    ws.autofilter(0, 0, max(len(summary), 1), len(SUMMARY_HEAD) - 1)
+    ws.freeze_panes(1, 1)
+    for c, w in enumerate([46, 42, 45, 12, 12, 8]):
+        ws.set_column(c, c, w)
 
-    def file_link(cell, p, text):
-        cell.value = text
-        cell.hyperlink = os.path.relpath(Path(p).resolve(), base)
-        cell.font = link_font
+    # --- hidden _raw (source of the filter, also the drop-down list)
+    wr = wb.add_worksheet("_raw")
+    wr.write_row(0, 0, DATA_HEAD, head)
+    for r, d in enumerate(data_sorted, 1):
+        wr.write_row(r, 0, [d[h] for h in DATA_HEAD])
+    wr.write(0, 12, "ISO 목록", head)
+    for r, iso in enumerate(isos, 1):
+        wr.write(r, 12, iso)
+    wr.autofilter(0, 0, max(len(data_sorted), 1), len(DATA_HEAD) - 1)
+    wr.hide()
 
-    def sheet_link(cell, title, text, target="A1"):
-        cell.value = text
-        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{title}'!{target}")
-        cell.font = link_font
-
-    def result_style(cell):
-        if cell.value != "-":
-            cell.fill = bad_fill if str(cell.value).endswith("불일치") else new_fill
-            cell.font = Font(bold=True, color="C00000")
-        else:
-            cell.alignment = Alignment(horizontal="center")
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Summary"
-    used = set()
-    for s in summary:
-        s["title"] = _sheet_title(s["ISO"], used) if s["rows"] else None
-
-    # Summary
-    header(ws, 1, SUMMARY_HEAD)
-    for s in summary:
-        ws.append([s["ISO"], s["Line"], s["비교결과"]])
-        rr = ws.max_row
-        result_style(ws.cell(rr, 3))
-        if s["markedup"]:
-            file_link(ws.cell(rr, 4), s["markedup"], "Markedup")
-        if s["comparison"]:
-            file_link(ws.cell(rr, 5), s["comparison"], "Comparison")
-        if s["title"]:
-            sheet_link(ws.cell(rr, 6), s["title"], "보기")
-    ws.auto_filter.ref = f"A1:F{max(ws.max_row, 1)}"
-    ws.freeze_panes = "B2"
-    widths(ws, [46, 42, 45, 12, 12, 8])
-
-    # one sheet per ISO with differences
-    for s in summary:
-        if not s["title"]:
-            continue
-        wi = wb.create_sheet(s["title"])
-        sheet_link(wi.cell(1, 1), "Summary", "← Summary")
-        if s["markedup"]:
-            file_link(wi.cell(1, 2), s["markedup"], "Markedup PDF")
-        if s["comparison"]:
-            file_link(wi.cell(1, 3), s["comparison"], "Comparison PDF")
-        wi.cell(2, 1, s["ISO"]).font = Font(bold=True, size=13)
-        wi.cell(3, 1, s["Line"]).font = Font(color="595959")
-        res = wi.cell(4, 1, s["비교결과"])
-        result_style(res)
-        row = 6
-        header(wi, row, DETAIL_HEAD)
-        rows = [data[i] for i in s["rows"]]
-        for label, _cats in GROUPS:
-            grp = [d for d in rows if d["구분"] == label]
-            if not grp:
-                continue
-            row += 1
-            wi.cell(row, 1, f"■ {label}  ({len(grp)}건)").font = Font(bold=True)
-            for c in range(1, len(DETAIL_HEAD) + 1):
-                wi.cell(row, c).fill = band_fill
-            for d in grp:
-                row += 1
-                for c, h in enumerate(DETAIL_HEAD, 1):
-                    cell = wi.cell(row, c, d[h])
-                    cell.alignment = wrap
-                wi.cell(row, 5).font = Font(color="C00000")
-                wi.cell(row, 6).font = Font(color="00804A")
-        wi.freeze_panes = "A7"
-        widths(wi, [7, 11, 10, 55, 42, 42, 38, 9])
-
-    # Data (everything)
-    wd = wb.create_sheet("Data")
-    header(wd, 1, DATA_HEAD)
-    for d in data:
-        wd.append([d[h] for h in DATA_HEAD])
-    wd.auto_filter.ref = f"A1:{get_column_letter(len(DATA_HEAD))}{max(wd.max_row, 1)}"
-    wd.freeze_panes = "B2"
-    widths(wd, [46, 40, 6, 11, 10, 60, 40, 40, 40, 9, 60])
-    wb.save(path)
+    # --- Data: ISO 선택칸 + FILTER
+    wd = wb.add_worksheet("Data")
+    wd.write(0, 0, "ISO 선택 ▼  (비우면 전체 표시)", F({"bold": True}))
+    wd.write(0, 2, "※ Excel 2021/365 기능(FILTER). 이전 버전은 숨긴 시트 '_raw'를 숨기기 취소해서 필터로 사용",
+             F({"font_color": "#7F7F7F", "italic": True}))
+    pick = F({"bold": True, "bg_color": "#FFF2CC", "border": 2, "border_color": "#C65911"})
+    wd.write_blank(1, 0, None, pick)
+    if isos:
+        wd.data_validation(1, 0, 1, 0, {
+            "validate": "list", "source": f"=_raw!$M$2:$M${len(isos) + 1}",
+            "ignore_blank": True, "show_error": False,
+            "input_title": "ISO 선택", "input_message": "ISO를 고르면 그 ISO 변경만 표시, 지우면 전체"})
+    wd.write_row(3, 0, DATA_HEAD, head)
+    n = max(len(data_sorted), 1) + 1
+    cols = f"_raw!$A$2:$K${n}"
+    key = f"_raw!$A$2:$A${n}"
+    wd.write_dynamic_array_formula(
+        4, 0, 4, 0,
+        f'=FILTER({cols},IF($A$2="",{key}<>"",ISNUMBER(SEARCH($A$2,{key}))),"해당 ISO 변경 없음")')
+    last = 4 + len(data_sorted) + 1
+    rng = f"A5:K{last}"
+    wd.conditional_format(rng, {"type": "formula", "criteria": '=$A5<>""',
+                                "format": F({"bottom": 1, "bottom_color": "#D9D9D9"})})
+    wd.conditional_format(f"D5:D{last}", {"type": "no_blanks", "format": F({"bold": True})})
+    wd.conditional_format(f"G5:G{last}", {"type": "no_blanks", "format": F({"font_color": "#C00000"})})
+    wd.conditional_format(f"H5:H{last}", {"type": "no_blanks", "format": F({"font_color": "#00804A"})})
+    wd.freeze_panes(4, 1)
+    for c, w in enumerate([46, 40, 6, 11, 10, 60, 40, 40, 40, 9, 60]):
+        wd.set_column(c, c, w, wrap if c in (5, 6, 7) else None)
+    ws.activate()
+    wb.close()
 
 
 def write_csv(results, path, pdfs=None):

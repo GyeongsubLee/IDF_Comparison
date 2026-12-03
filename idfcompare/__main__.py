@@ -24,7 +24,7 @@ def main():
         write_xlsx(results, out / "IDF_Report.xlsx", pdfs, a.old, a.new)
         rep = out / "IDF_Report.xlsx"
     except ImportError:
-        print("[INFO] openpyxl 미설치 -> CSV로 저장 (pip install openpyxl)")
+        print("[INFO] XlsxWriter 미설치 -> CSV로 저장 (pip install xlsxwriter)")
         write_csv(results, out / "IDF_Report.csv", pdfs)
         rep = out / "IDF_Report.csv"
     changed = sum(1 for r in results if r.status != "변경없음")

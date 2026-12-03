@@ -82,16 +82,20 @@ def test_pdf_and_excel(tmp_path):
     assert rows["19900-07-1000/101-IA-0001-SPC1A00XX06"]["비교결과"].value == "Routing, BM, Symbol 불일치"
     assert rows["19900-07-1000/102-FC-0003-SPC1A00XX06"]["비교결과"].value == "신규 (B에만 있음)"
     assert pa["Markedup"].hyperlink.target.endswith("_Markedup.pdf")
-    # Data link -> sheet with only this ISO's changes
-    assert pa["Data"].hyperlink.location == "'ISO-00016-02'!A1"
-    wi = wb["ISO-00016-02"]
-    nos = [r[0].value for r in wi.iter_rows(min_row=7) if str(r[0].value or "").startswith("#")]
-    assert sorted(nos) == ["#1", "#2", "#3", "#4"]
-    assert wi["A1"].hyperlink.location == "'Summary'!A1"
-    # Data: ISO never blank, no Sheet column
+    # Data link -> ISO 선택칸, Data shows FILTER of the hidden _raw sheet (no per-ISO tabs)
+    assert wb.sheetnames == ["Summary", "_raw", "Data"]
+    assert wb["_raw"].sheet_state == "hidden"
+    assert pa["Data"].hyperlink.location == "'Data'!A2"
     wd = wb["Data"]
-    assert "Sheet" not in [c.value for c in wd[1]]
-    assert all(r[0].value for r in wd.iter_rows(min_row=2))
+    f = wd["A5"].value
+    f = getattr(f, "text", f)
+    assert "FILTER(" in f and "$A$2" in f
+    assert str(wd.data_validations.dataValidation[0].sqref) == "A2"
+    raw = wb["_raw"]
+    assert "Sheet" not in [c.value for c in raw[1]]
+    assert all(r[0].value for r in raw.iter_rows(min_row=2, max_col=1))
+    isos = [r[0].value for r in raw.iter_rows(min_row=2, min_col=13, max_col=13) if r[0].value]
+    assert "XXX-YYY-ZZZ-19900-07-1000-ABC-ISO-00016-02" in isos
 
 
 def test_report_without_pdf(tmp_path):
@@ -105,6 +109,7 @@ def test_report_without_pdf(tmp_path):
     ws = openpyxl.load_workbook(xl)["Summary"]
     assert all(r[3].value is None and r[4].value is None for r in ws.iter_rows(min_row=2))
     assert any(r[5].value == "보기" for r in ws.iter_rows(min_row=2))
+    assert all(r[3].hyperlink is None for r in ws.iter_rows(min_row=2))
 
 
 def test_dia_is_bm():

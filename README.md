@@ -12,22 +12,23 @@ python -m idfcompare  <A_이슈본_폴더>  <B_현재_폴더>  -o <리포트_폴
 * 비교 단위는 **Pipeline**(‑6 레코드에서 Sheet 번호를 뗀 이름)입니다. Sheet 분할이 바뀌어도
   좌표가 글로벌 좌표라서 Pipeline 전체로 합쳐서 비교합니다.
 * 출력 (리포트 폴더)
-  * `IDF_Report.xlsx`
-    * **Summary** 시트: ISO당 1줄 — `ISO | Line | 비교결과 | Markedup | Comparison | Data`
+  * `IDF_Report.xlsx` (탭은 Summary / Data 두 개)
+    * **Summary**: ISO당 1줄 — `ISO | Line | 비교결과 | Markedup | Comparison | Data`
       * 비교결과: 이상 없으면 `-`, 다르면 `Routing, Condition, BM 불일치` 처럼 한 칸에
         (순서: Routing, Condition, BM, Support, Symbol, Tag, 연결/Note). B에만/A에만 있는 ISO는 그렇게 표기
       * Markedup / Comparison 클릭 → PDF 열림 (PDF가 없으면 빈칸)
-      * Data `보기` 클릭 → **그 ISO 전용 시트**(시트명 예: `ISO-00102-01`): 그 ISO의 변경만
-        Routing / Condition / BM / Support / Symbol / Tag / 연결·Note 묶음으로 표시, `← Summary` 로 복귀
-    * **Data** 시트 (맨 뒤): 전체 ISO의 변경 1건당 1줄 (`No` = Markedup PDF의 `#번호`), 필터용
-    * DIA(627, Weld inch)는 BM으로 분류
-    * REV/ISO 번호는 비교하지 않음 (최신 이슈본 vs 3D 비교 목적)
+      * Data `보기` 클릭 → Data 시트의 **ISO 선택칸**으로 이동
+    * **Data**: 맨 위 노란 **ISO 선택칸(드롭다운)** 에서 ISO를 고르면 그 ISO의 변경만 표시, 비우면 전체.
+      ISO → 구분(Routing, Condition, BM …) 순으로 정렬. `No` = Markedup PDF의 `#번호`
+      * FILTER 함수 사용 → **Excel 2021 / Microsoft 365 필요**. 이전 버전은 숨긴 시트 `_raw`
+        (전체 원본, 자동필터 설정됨)를 숨기기 취소해서 사용
+    * DIA(627, Weld inch)는 BM으로 분류, REV/ISO 번호는 비교하지 않음
   * `IDF_Summary.html` : 같은 Summary. `보기`를 누르면 선택한 ISO의 변경만 아래에 표시
   * `pdf/<원본PDF명>_Markedup.pdf` : 이슈 ISO에 변경 위치를 `#번호`로 표시
   * `pdf/<원본PDF명>_Comparison.pdf` : BEFORE(빨강) / AFTER(파랑) 겹쳐보기 — B 폴더에 같은 Sheet의 ISO PDF가 있을 때만
 * **PDF 없이 ISO gen 한 경우도 정상 동작**: PDF가 없으면 Markedup/Comparison만 건너뛰고 리포트는 그대로 만듭니다.
-* Python 3.9+, `pip install pymupdf openpyxl`
-  (pymupdf 없으면 PDF 생략, openpyxl 없으면 엑셀 대신 CSV)
+* Python 3.9+, `pip install pymupdf xlsxwriter`
+  (pymupdf 없으면 PDF 생략, xlsxwriter 없으면 엑셀 대신 CSV. 테스트는 openpyxl도 사용)
 
 ## Markedup / Comparison PDF
 
